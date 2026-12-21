@@ -1,5 +1,6 @@
 
 const API_BASE_URL = 'http://192.168.1.33:5000/api';
+// const API_BASE_URL = 'https://apiludo.onrender.com/api';
 export const SOCKET_BASE_URL = API_BASE_URL.replace(/\/api\/?$/, '');
 
 type RequestOptions = {

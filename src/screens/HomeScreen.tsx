@@ -18,7 +18,13 @@ import {
 import PlayerSelectionScreen from './PlayerSelectionScreen';
 import GameScreen from './GameScreen';
 import OnlineGameScreen from './OnlineGameScreen';
+import FriendsScreen from './FriendsScreen';
+import LeaderboardScreen from './LeaderboardScreen';
 import OnlineLobbyScreen from './OnlineLobbyScreen';
+import ProfileHistoryScreen from './ProfileHistoryScreen';
+import RewardsHubScreen, { type RewardsTab } from './RewardsHubScreen';
+import SettingsScreen from './SettingsScreen';
+import ShopScreen from './ShopScreen';
 import WalletHistoryScreen from './WalletHistoryScreen';
 import { type MatchStartEvent } from '../services/realtimeClient';
 import ExitConfirmationModal from '../components/ExitConfirmationModal';
@@ -93,7 +99,14 @@ export default function HomeScreen({
     | 'onlinePrivateRoom'
     | 'onlineGame'
     | 'walletHistory'
+    | 'rewardsHub'
+    | 'shop'
+    | 'leaderboard'
+    | 'profileHistory'
+    | 'friends'
+    | 'settings'
   >('home');
+  const [rewardsTab, setRewardsTab] = useState<RewardsTab>('daily');
   const [activeOnlineMatch, setActiveOnlineMatch] =
     useState<MatchStartEvent | null>(null);
   const [selectedPlayers, setSelectedPlayers] = useState<2 | 4>(4);
@@ -169,7 +182,11 @@ export default function HomeScreen({
         currentScreen === 'onlineQuickMatch' ||
         currentScreen === 'onlinePrivateRoom' ||
         currentScreen === 'onlineGame' ||
-        currentScreen === 'walletHistory'
+        currentScreen === 'walletHistory' ||
+        currentScreen === 'rewardsHub' ||
+        currentScreen === 'shop' ||
+        currentScreen === 'leaderboard' ||
+        currentScreen === 'profileHistory'
       ) {
         return false;
       }
@@ -265,6 +282,94 @@ export default function HomeScreen({
     }
   };
 
+  // Settings screen (online & logged in)
+  if (!isOfflineMode && currentScreen === 'settings' && accessToken) {
+    return (
+      <>
+        <StatusBar hidden />
+
+        <SettingsScreen
+          accessToken={accessToken}
+          onBack={() => setCurrentScreen('home')}
+          onLogout={onLogout}
+        />
+      </>
+    );
+  }
+
+  // Friends & Social screen
+  if (!isOfflineMode && currentScreen === 'friends' && accessToken) {
+    return (
+      <>
+        <StatusBar hidden />
+
+        <FriendsScreen
+          accessToken={accessToken}
+          onBack={() => setCurrentScreen('home')}
+        />
+      </>
+    );
+  }
+
+  // Leaderboard screen
+  if (!isOfflineMode && currentScreen === 'leaderboard' && accessToken) {
+    return (
+      <>
+        <StatusBar hidden />
+
+        <LeaderboardScreen
+          accessToken={accessToken}
+          onBack={() => setCurrentScreen('home')}
+        />
+      </>
+    );
+  }
+
+  // Profile & Match History screen
+  if (!isOfflineMode && currentScreen === 'profileHistory' && accessToken) {
+    return (
+      <>
+        <StatusBar hidden />
+
+        <ProfileHistoryScreen
+          accessToken={accessToken}
+          onBack={() => setCurrentScreen('home')}
+        />
+      </>
+    );
+  }
+
+  // Cosmetic Shop screen
+  if (!isOfflineMode && currentScreen === 'shop' && accessToken) {
+    return (
+      <>
+        <StatusBar hidden />
+
+        <ShopScreen
+          accessToken={accessToken}
+          userGems={gems}
+          onOpenWalletHistory={() => setCurrentScreen('walletHistory')}
+          onBack={() => setCurrentScreen('home')}
+        />
+      </>
+    );
+  }
+
+  // Rewards, Spin, Missions & Achievements screen
+  if (!isOfflineMode && currentScreen === 'rewardsHub' && accessToken) {
+    return (
+      <>
+        <StatusBar hidden />
+
+        <RewardsHubScreen
+          accessToken={accessToken}
+          initialTab={rewardsTab}
+          onBack={() => setCurrentScreen('home')}
+        />
+      </>
+    );
+  }
+
   // Wallet & Transaction History screen
   if (!isOfflineMode && currentScreen === 'walletHistory' && accessToken) {
     return (
@@ -289,6 +394,7 @@ export default function HomeScreen({
         <OnlineGameScreen
           initialMatch={activeOnlineMatch}
           currentUserId={user?.id || user?._id || ''}
+          accessToken={accessToken}
           onExit={() => {
             setActiveOnlineMatch(null);
             setCurrentScreen('home');
@@ -319,6 +425,8 @@ export default function HomeScreen({
               : 'privateRoom'
           }
           currentUserId={user?.id || user?._id || ''}
+          accessToken={accessToken}
+          userCoins={coins}
           onBack={() => setCurrentScreen('home')}
           onMatchStart={match => {
             setActiveOnlineMatch(match);
@@ -431,7 +539,13 @@ export default function HomeScreen({
           sy={sy}
           playerName={playerName}
           rating={rating}
-          onPressProfile={showPlayerStats}
+          onPressProfile={() => {
+            if (!isOfflineMode && accessToken) {
+              setCurrentScreen('profileHistory');
+              return;
+            }
+            showPlayerStats();
+          }}
         />
 
         <WalletBar
@@ -445,7 +559,7 @@ export default function HomeScreen({
               return;
             }
             if (accessToken) {
-              setCurrentScreen('walletHistory');
+              setCurrentScreen('shop');
               return;
             }
             soon('Store', 'Coins and rewards store will be added later.');
@@ -465,7 +579,13 @@ export default function HomeScreen({
 
         <TouchableOpacity
           activeOpacity={0.85}
-          onPress={() => soon('Friends', 'Friends list will be added later.')}
+          onPress={() => {
+            if (!isOfflineMode && accessToken) {
+              setCurrentScreen('friends');
+            } else {
+              soon('Friends', 'Friends list is available in Online mode.');
+            }
+          }}
           style={goldFrame(618, 240, 92, 76, 22)}
         >
           <FriendsIcon size={56 * s} />
@@ -476,7 +596,13 @@ export default function HomeScreen({
           sy={sy}
           level={level}
           experience={experience}
-          onPressStats={showPlayerStats}
+          onPressStats={() => {
+            if (!isOfflineMode && accessToken) {
+              setCurrentScreen('profileHistory');
+              return;
+            }
+            showPlayerStats();
+          }}
         />
 
         {/* Game mode cards */}
@@ -536,15 +662,23 @@ export default function HomeScreen({
         <HomeActions
           s={s}
           sy={sy}
-          onPressLeaderboard={() =>
+          onPressLeaderboard={() => {
+            if (!isOfflineMode && accessToken) {
+              setCurrentScreen('leaderboard');
+              return;
+            }
             soon(
               'Leaderboard',
               'Leaderboard will be available in a future update.',
-            )
-          }
-          onPressSettings={() =>
-            soon('Settings', 'Game settings will be added in a future update.')
-          }
+            );
+          }}
+          onPressSettings={() => {
+            if (!isOfflineMode && accessToken) {
+              setCurrentScreen('settings');
+              return;
+            }
+            soon('Settings', 'Game settings will be added in a future update.');
+          }}
           onPressRules={() =>
             soon(
               'Game Rules',
@@ -556,12 +690,22 @@ export default function HomeScreen({
         <HomeRewards
           s={s}
           sy={sy}
-          onPressFreeCoins={() =>
-            soon('Free Coins', 'Watch video rewards will be added later.')
-          }
-          onPressSpinWheel={() =>
-            soon('Spin', 'Daily spin wheel will be added later.')
-          }
+          onPressFreeCoins={() => {
+            if (!isOfflineMode && accessToken) {
+              setRewardsTab('daily');
+              setCurrentScreen('rewardsHub');
+              return;
+            }
+            soon('Free Coins', 'Watch video rewards will be added later.');
+          }}
+          onPressSpinWheel={() => {
+            if (!isOfflineMode && accessToken) {
+              setRewardsTab('spin');
+              setCurrentScreen('rewardsHub');
+              return;
+            }
+            soon('Spin', 'Daily spin wheel will be added later.');
+          }}
         />
 
         {/* Logout / Switch Mode button */}

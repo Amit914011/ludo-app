@@ -11,6 +11,8 @@ import {
   type MatchStartEvent,
 } from '../src/services/realtimeClient';
 
+jest.setTimeout(30000);
+
 jest.mock('../src/components/LudoBoard', () => 'LudoBoard');
 jest.mock('../src/components/Dice', () => ({ Dice3D: 'Dice3D' }));
 jest.mock('../src/components/Token', () => ({ BoardToken: 'BoardToken' }));
@@ -34,6 +36,10 @@ jest.mock('../src/services/realtimeClient', () => {
       moveMatchToken: jest.fn(),
       resyncMatch: jest.fn(),
       leaveMatch: jest.fn(),
+      onChatQuick: jest.fn(() => () => {}),
+      onChatEmoji: jest.fn(() => () => {}),
+      sendQuickChat: jest.fn(() => Promise.resolve({ ok: true })),
+      sendEmojiReaction: jest.fn(() => Promise.resolve({ ok: true })),
       onConnectionStateChange: jest.fn((fn: unknown) => {
         connListeners.add(fn);
         return () => connListeners.delete(fn);

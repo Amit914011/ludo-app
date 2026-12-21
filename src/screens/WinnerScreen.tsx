@@ -115,6 +115,11 @@ export type WinnerScreenProps = {
   rankings: WinnerRankingEntry[];
   onPlayAgain: () => void;
   onHome: () => void;
+  onlineRewards?: {
+    coins?: number;
+    xp?: number;
+    refunded?: boolean;
+  } | null;
 };
 
 /* =====================================================================
@@ -1402,6 +1407,7 @@ export default function WinnerScreen({
   rankings,
   onPlayAgain,
   onHome,
+  onlineRewards = null,
 }: WinnerScreenProps) {
   const reducedMotion = useReducedMotion();
   const { width: W, height: H } = useWindowDimensions();
@@ -1799,6 +1805,37 @@ export default function WinnerScreen({
             </View>
 
             {/* ================= PODIUM ================= */}
+            {onlineRewards && (
+              <View
+                testID="winner-online-rewards"
+                style={{
+                  flexDirection: 'row',
+                  alignSelf: 'center',
+                  backgroundColor: 'rgba(11, 63, 143, 0.92)',
+                  borderWidth: 1.5,
+                  borderColor: GOLD,
+                  borderRadius: 14,
+                  paddingHorizontal: 14,
+                  paddingVertical: 8,
+                  marginBottom: 10,
+                  gap: 14,
+                }}
+              >
+                {typeof onlineRewards.coins === 'number' && (
+                  <Text style={{ color: GOLD, fontWeight: '900', fontSize: 13 }}>
+                    {onlineRewards.refunded
+                      ? `REFUND: +${onlineRewards.coins} COINS`
+                      : `PRIZE: +${onlineRewards.coins} COINS`}
+                  </Text>
+                )}
+                {typeof onlineRewards.xp === 'number' && onlineRewards.xp > 0 && (
+                  <Text style={{ color: '#93C5FD', fontWeight: '900', fontSize: 13 }}>
+                    +{onlineRewards.xp} XP
+                  </Text>
+                )}
+              </View>
+            )}
+
             {podium.length > 0 && (
               <View style={styles.podiumSection}>
                 <View style={styles.podiumRow}>

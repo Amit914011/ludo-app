@@ -21,7 +21,12 @@ const mockFetchLedger = fetchWalletLedger as jest.Mock;
 
 describe('WalletHistoryScreen', () => {
   beforeEach(() => {
+    jest.useFakeTimers();
     jest.clearAllMocks();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
   });
 
   test('loads wallet balance and paginated ledger entries, and loads next page on demand', async () => {
@@ -93,6 +98,10 @@ describe('WalletHistoryScreen', () => {
       renderer.root.findByProps({ testID: 'ledger-row-e1' }),
     ).toBeTruthy();
     expect(mockFetchLedger).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      renderer.unmount();
+    });
   });
 
   test('renders empty state, retry on failure, and calls onAuthExpired on 401', async () => {
@@ -137,5 +146,9 @@ describe('WalletHistoryScreen', () => {
     expect(
       renderer.root.findByProps({ testID: 'wallet-empty-state' }),
     ).toBeTruthy();
+
+    await act(async () => {
+      renderer.unmount();
+    });
   });
 });

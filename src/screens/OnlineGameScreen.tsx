@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
   Animated,
   AppState,
   BackHandler,
   StyleSheet,
   Text,
   TouchableOpacity,
+  Vibration,
   useWindowDimensions,
   View,
 } from 'react-native';
@@ -16,10 +18,13 @@ import TokenFinishBurst, {
   type TokenFinishEvent,
 } from '../components/TokenFinishBurst';
 import { Dice3D } from '../components/Dice';
+import LevelUpOverlay from '../components/LevelUpOverlay';
 import WinnerScreen from './WinnerScreen';
 import { ORDER, PColor, tokenXY } from '../game/gameLogic';
 import {
   realtimeClient,
+  type ChatEmojiEvent,
+  type ChatQuickEvent,
   type MatchFinishedEvent,
   type MatchPlayerInfo,
   type MatchRankingEntry,
@@ -27,13 +32,31 @@ import {
   type MatchStateSnapshot,
   type RealtimeConnectionState,
 } from '../services/realtimeClient';
+import { blockUser, submitAbuseReport } from '../services/socialApi';
+import { trackAnalyticsEvent, useSettings } from '../services/settingsStorage';
 
 export type OnlineGameScreenProps = {
   initialMatch: MatchStartEvent;
   currentUserId: string;
+  accessToken?: string | null;
   onExit: () => void;
   onRematch?: () => void;
 };
+
+const QUICK_CHATS = [
+  { id: 'qc_gl', label: 'Good luck!' },
+  { id: 'qc_nice', label: 'Nice!' },
+  { id: 'qc_oops', label: 'Oops!' },
+  { id: 'qc_hurry', label: 'Hurry!' },
+  { id: 'qc_gg', label: 'GG!' },
+];
+
+const QUICK_EMOJIS = [
+  { id: 'em_clap', emoji: '👏' },
+  { id: 'em_fire', emoji: '🔥' },
+  { id: 'em_laugh', emoji: '😂' },
+  { id: 'em_crown', emoji: '👑' },
+];
 
 const COLOR_HEX: Record<PColor, string> = {
   red: '#E02424',
@@ -45,6 +68,7 @@ const COLOR_HEX: Record<PColor, string> = {
 export default function OnlineGameScreen({
   initialMatch,
   currentUserId,
+  accessToken = null,
   onExit,
   onRematch,
 }: OnlineGameScreenProps) {
@@ -80,6 +104,15 @@ export default function OnlineGameScreen({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [ranking, setRanking] = useState<MatchRankingEntry[] | null>(null);
+  const [onlineRewards, setOnlineRewards] = useState<{
+    coins?: number;
+    xp?: number;
+    refunded?: boolean;
+  } | null>(null);
+  const [levelUpInfo, setLevelUpInfo] = useState<{
+    newLevel: number;
+    xpGained: number;
+  } | null>(null);
   const [showExitModal, setShowExitModal] = useState(false);
 
   const actionLockRef = useRef(false);
@@ -334,6 +367,32 @@ export default function OnlineGameScreen({
     const offFinish = realtimeClient.onMatchFinished((evt: MatchFinishedEvent) => {
       if (evt.matchId !== initialMatch.matchId) return;
       applySeqUpdate(evt.seq);
+      const myReward = (evt.rewards as { userId?: string; coins?: number; refunded?: boolean }[] | undefined)?.find(
+        r => r.userId === currentUserId,
+      );
+      const myXp = (
+        evt.xp as
+          | {
+              userId?: string;
+              xpGained?: number;
+              leveledUp?: boolean;
+              newLevel?: number;
+            }[]
+          | undefined
+      )?.find(x => x.userId === currentUserId);
+      if (myReward || myXp) {
+        setOnlineRewards({
+          coins: myReward?.coins,
+          refunded: myReward?.refunded,
+          xp: myXp?.xpGained,
+        });
+      }
+      if (myXp?.leveledUp && typeof myXp.newLevel === 'number') {
+        setLevelUpInfo({
+          newLevel: myXp.newLevel,
+          xpGained: myXp.xpGained ?? 0,
+        });
+      }
       setRanking(evt.ranking);
     });
 
@@ -364,7 +423,7 @@ export default function OnlineGameScreen({
       offFinish();
       offPlayerStatus();
     };
-  }, [applySeqUpdate, initialMatch.matchId, tokSize, tokenAnims, unit]);
+  }, [applySeqUpdate, currentUserId, initialMatch.matchId, tokSize, tokenAnims, unit]);
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -403,6 +462,9 @@ export default function OnlineGameScreen({
         return;
       }
       setIsRolling(false);
+      if (settings.vibrationEnabled) {
+        Vibration.vibrate(25);
+      }
       setDiceValue(res.value);
       applySeqUpdate(res.seq, res.state, res.turnId);
     } finally {
@@ -444,6 +506,9 @@ export default function OnlineGameScreen({
       }
       applySeqUpdate(res.seq, res.state, res.turnId);
       if (res.ranking) {
+        void trackAnalyticsEvent(accessToken, 'match_finish', {
+          matchId: initialMatch.matchId,
+        });
         setRanking(res.ranking);
       }
     } finally {
@@ -483,19 +548,117 @@ export default function OnlineGameScreen({
     onExit();
   };
 
+  const [chatMuted, setChatMuted] = useState(false);
+  const { settings } = useSettings(accessToken);
+  const [chatBanner, setChatBanner] = useState<string | null>(null);
+  const [matchRemainingSec, setMatchRemainingSec] = useState<number | null>(
+    matchState.matchDeadline
+      ? Math.max(0, Math.ceil((matchState.matchDeadline - Date.now()) / 1000))
+      : null,
+  );
+  const chatTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (!matchState.matchDeadline) {
+      setMatchRemainingSec(null);
+      return;
+    }
+    const update = () => {
+      setMatchRemainingSec(
+        Math.max(0, Math.ceil(((matchState.matchDeadline ?? 0) - Date.now()) / 1000)),
+      );
+    };
+    update();
+    const t = setInterval(update, 1000);
+    return () => clearInterval(t);
+  }, [matchState.matchDeadline]);
+
+  useEffect(() => {
+    const showBubble = (msg: string) => {
+      if (chatMuted) return;
+      setChatBanner(msg);
+      if (chatTimerRef.current) clearTimeout(chatTimerRef.current);
+      chatTimerRef.current = setTimeout(() => setChatBanner(null), 3200);
+    };
+    const u1 = realtimeClient.onChatQuick((evt: ChatQuickEvent) => {
+      if (evt.matchId !== initialMatch.matchId) return;
+      showBubble(`${evt.displayName}: ${evt.text}`);
+    });
+    const u2 = realtimeClient.onChatEmoji((evt: ChatEmojiEvent) => {
+      if (evt.matchId !== initialMatch.matchId) return;
+      showBubble(`${evt.displayName}: ${evt.emoji}`);
+    });
+    return () => {
+      u1();
+      u2();
+      if (chatTimerRef.current) clearTimeout(chatTimerRef.current);
+    };
+  }, [chatMuted, initialMatch.matchId]);
+
+  const handleReportOpponent = () => {
+    const opp = players.find(p => p.userId !== currentUserId);
+    if (!opp || !accessToken) {
+      Alert.alert('Report', 'Unable to report opponent right now.');
+      return;
+    }
+    Alert.alert(
+      'Moderate Opponent',
+      `Report or block ${opp.displayName}?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Report',
+          onPress: async () => {
+            try {
+              await submitAbuseReport(accessToken, {
+                targetUserId: opp.userId,
+                matchId: initialMatch.matchId,
+                reason: 'In-match misconduct',
+              });
+              Alert.alert('Reported', 'Thank you. Our moderation team will review this match.');
+            } catch (err) {
+              Alert.alert('Error', err instanceof Error ? err.message : 'Report failed.');
+            }
+          },
+        },
+        {
+          text: 'Block',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await blockUser(accessToken, opp.userId, 'Blocked from match');
+              Alert.alert('Blocked', `${opp.displayName} has been blocked.`);
+            } catch (err) {
+              Alert.alert('Error', err instanceof Error ? err.message : 'Block failed.');
+            }
+          },
+        },
+      ],
+    );
+  };
+
   if (ranking && ranking.length > 0) {
     return (
-      <WinnerScreen
-        mode="local"
-        rankings={ranking.map(r => ({
-          color: r.color,
-          name: r.displayName,
-          isWinner: r.rank === 1,
-          isHuman: true,
-        }))}
-        onPlayAgain={onRematch ?? onExit}
-        onHome={onExit}
-      />
+      <>
+        <WinnerScreen
+          mode="local"
+          rankings={ranking.map(r => ({
+            color: r.color,
+            name: r.displayName,
+            isWinner: r.rank === 1,
+            isHuman: true,
+          }))}
+          onlineRewards={onlineRewards}
+          onPlayAgain={onRematch ?? onExit}
+          onHome={onExit}
+        />
+        <LevelUpOverlay
+          visible={levelUpInfo !== null}
+          newLevel={levelUpInfo?.newLevel ?? 1}
+          xpGained={levelUpInfo?.xpGained ?? 0}
+          onClose={() => setLevelUpInfo(null)}
+        />
+      </>
     );
   }
 
@@ -676,6 +839,80 @@ export default function OnlineGameScreen({
           <Text style={styles.seqLabel}>seq #{seq}</Text>
         </View>
       )}
+
+      {matchRemainingSec !== null ? (
+        <View style={styles.modeBanner}>
+          <Text style={styles.modeBannerText}>
+            QUICK MODE • {Math.floor(matchRemainingSec / 60)}:
+            {String(matchRemainingSec % 60).padStart(2, '0')} LEFT
+          </Text>
+        </View>
+      ) : (initialMatch.rulesetId === 'master@1' ||
+          matchState.rulesetId === 'master@1') &&
+        matchState.homeLaneUnlocked ? (
+        <View style={styles.modeBanner}>
+          <Text style={styles.modeBannerText}>
+            {matchState.homeLaneUnlocked[myColor]
+              ? '🔓 HOME LANE UNLOCKED'
+              : '🔒 Capture a token to unlock Home Lane'}
+          </Text>
+        </View>
+      ) : null}
+
+      <View style={styles.chatRow}>
+        {chatBanner ? (
+          <View style={styles.chatBubble}>
+            <Text style={styles.chatBubbleText} numberOfLines={1}>
+              {chatBanner}
+            </Text>
+          </View>
+        ) : (
+          <View style={styles.chatButtonsWrap}>
+            {QUICK_CHATS.slice(0, 3).map(qc => (
+              <TouchableOpacity
+                key={qc.id}
+                style={styles.chatChip}
+                onPress={() =>
+                  void realtimeClient.sendQuickChat({
+                    matchId: initialMatch.matchId,
+                    messageId: qc.id,
+                  })
+                }
+              >
+                <Text style={styles.chatChipText}>{qc.label}</Text>
+              </TouchableOpacity>
+            ))}
+            {QUICK_EMOJIS.slice(0, 3).map(em => (
+              <TouchableOpacity
+                key={em.id}
+                style={styles.chatChip}
+                onPress={() =>
+                  void realtimeClient.sendEmojiReaction({
+                    matchId: initialMatch.matchId,
+                    emojiId: em.id,
+                  })
+                }
+              >
+                <Text style={styles.chatChipText}>{em.emoji}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
+        <TouchableOpacity
+          style={styles.chatMuteBtn}
+          onPress={() => setChatMuted(m => !m)}
+        >
+          <Text style={styles.chatMuteText}>{chatMuted ? 'UNMUTE' : 'MUTE'}</Text>
+        </TouchableOpacity>
+        {accessToken ? (
+          <TouchableOpacity
+            style={styles.chatMuteBtn}
+            onPress={handleReportOpponent}
+          >
+            <Text style={styles.chatMuteText}>REPORT</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
 
       <ExitConfirmationModal
         visible={showExitModal}
@@ -904,5 +1141,72 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     fontSize: 12,
     textAlign: 'center',
+  },
+  chatRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 4,
+  },
+  chatButtonsWrap: {
+    flex: 1,
+    flexDirection: 'row',
+    gap: 5,
+    flexWrap: 'nowrap',
+  },
+  chatChip: {
+    backgroundColor: '#0B2B78',
+    borderWidth: 1,
+    borderColor: '#3B82F6',
+    borderRadius: 12,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  chatChipText: {
+    color: '#E2E8F0',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  chatBubble: {
+    flex: 1,
+    backgroundColor: '#1E3A8A',
+    borderWidth: 1,
+    borderColor: '#F5C542',
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  chatBubbleText: {
+    color: '#FFF3B0',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  chatMuteBtn: {
+    backgroundColor: '#0A286E',
+    borderWidth: 1,
+    borderColor: '#D4AF37',
+    borderRadius: 8,
+    paddingHorizontal: 7,
+    paddingVertical: 5,
+  },
+  chatMuteText: {
+    color: '#FFE49E',
+    fontSize: 10,
+    fontWeight: '900',
+  },
+  modeBanner: {
+    backgroundColor: '#0A286E',
+    borderWidth: 1,
+    borderColor: '#F5C542',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    alignSelf: 'center',
+    marginTop: 2,
+  },
+  modeBannerText: {
+    color: '#FFE49E',
+    fontSize: 11,
+    fontWeight: '900',
   },
 });

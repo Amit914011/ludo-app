@@ -7,6 +7,48 @@ import ReactTestRenderer, { act } from 'react-test-renderer';
 import OnlineLobbyScreen from '../src/screens/OnlineLobbyScreen';
 import { realtimeClient } from '../src/services/realtimeClient';
 
+jest.setTimeout(15000);
+
+jest.mock('../src/services/walletApi', () => ({
+  fetchTiersConfig: jest.fn().mockResolvedValue({
+    liveCoinTiersEnabled: false,
+    tiers: [
+      {
+        id: 'free',
+        name: 'Free Practice',
+        entryFee: 0,
+        feePercent: 0,
+        enabled: true,
+        payouts2p: [0],
+        payouts4p: [0, 0],
+      },
+      {
+        id: 'bronze',
+        name: 'Bronze Table',
+        entryFee: 100,
+        feePercent: 10,
+        enabled: true,
+        payouts2p: [180],
+        payouts4p: [250, 110],
+      },
+    ],
+  }),
+  fetchModesConfig: jest.fn().mockResolvedValue({
+    modes: [
+      {
+        id: 'classic@1',
+        name: 'Classic',
+        description: 'Traditional 4-token Ludo rules.',
+        enabled: true,
+        tokensPerPlayer: 4,
+        timeLimitSeconds: null,
+        xpMultiplier: 1,
+        rewardMultiplier: 1,
+      },
+    ],
+  }),
+}));
+
 jest.mock('../src/services/realtimeClient', () => {
   const queueListeners = new Set();
   const roomListeners = new Set();

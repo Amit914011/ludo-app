@@ -59,3 +59,45 @@ export async function fetchWalletLedger(
   });
   return res.data;
 }
+
+export type MatchTierConfig = {
+  id: string;
+  name: string;
+  entryFee: number;
+  feePercent: number;
+  enabled: boolean;
+  payouts2p: number[];
+  payouts4p: number[];
+};
+
+export type TiersConfigResponse = {
+  liveCoinTiersEnabled: boolean;
+  tiers: MatchTierConfig[];
+};
+
+export async function fetchTiersConfig(): Promise<TiersConfigResponse> {
+  const res = await apiRequest<ApiEnvelope<TiersConfigResponse>>(
+    '/v1/config/tiers',
+    { method: 'GET' },
+  );
+  return res.data;
+}
+
+export type GameModeConfig = {
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  tokensPerPlayer: number;
+  timeLimitSeconds: number | null;
+  xpMultiplier: number;
+  rewardMultiplier: number;
+};
+
+export async function fetchModesConfig(): Promise<{ modes: GameModeConfig[] }> {
+  const res = await apiRequest<ApiEnvelope<{ modes: GameModeConfig[] }>>(
+    '/v1/config/modes',
+    { method: 'GET' },
+  );
+  return res.data;
+}

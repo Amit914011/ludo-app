@@ -57,6 +57,39 @@ export type RoomKickedEvent = {
   reason: string;
 };
 
+export type ChatQuickEvent = {
+  matchId: string;
+  userId: string;
+  displayName: string;
+  id: string;
+  messageId: string;
+  text: string;
+  ts: number;
+};
+
+export type ChatEmojiEvent = {
+  matchId: string;
+  userId: string;
+  displayName: string;
+  id: string;
+  emojiId: string;
+  emoji: string;
+  ts: number;
+};
+
+export type RoomInviteEvent = {
+  roomCode: string;
+  maxPlayers: 2 | 4;
+  tier: string;
+  fromUser: {
+    userId: string;
+    username: string;
+    displayName: string;
+    playerId: string | null;
+  };
+  ts: number;
+};
+
 export type MatchStateSnapshot = {
   activeColors: RoomColor[];
   tokens: Record<RoomColor, number[]>;
@@ -66,6 +99,10 @@ export type MatchStateSnapshot = {
   validMoves: number[];
   sixes: number;
   winners: RoomColor[];
+  rulesetId?: string;
+  homeLaneUnlocked?: Record<RoomColor, boolean>;
+  capturesByColor?: Record<RoomColor, number>;
+  matchDeadline?: number | null;
 };
 
 export type MatchPlayerInfo = {
@@ -220,6 +257,15 @@ export class RealtimeClient {
   private readonly matchPlayerStatusListeners = new Set<
     (evt: MatchPlayerStatusEvent) => void
   >();
+  private readonly chatQuickListeners = new Set<
+    (evt: ChatQuickEvent) => void
+  >();
+  private readonly chatEmojiListeners = new Set<
+    (evt: ChatEmojiEvent) => void
+  >();
+  private readonly roomInviteListeners = new Set<
+    (evt: RoomInviteEvent) => void
+  >();
   private readonly stateListeners = new Set<
     (state: RealtimeConnectionState) => void
   >();
@@ -351,6 +397,26 @@ export class RealtimeClient {
     socket.on('room:kicked', (payload: RoomKickedEvent) => {
       if (this.socket !== socket) return;
       this.roomKickedListeners.forEach(fn => fn(payload));
+    });
+
+    socket.on('chat:quick', (payload: ChatQuickEvent) => {
+      if (this.socket !== socket) return;
+      this.chatQuickListeners.forEach(fn => fn(payload));
+    });
+
+    socket.on('chat:emoji', (payload: ChatEmojiEvent) => {
+      if (this.socket !== socket) return;
+      this.chatEmojiListeners.forEach(fn => fn(payload));
+    });
+
+    socket.on('room:invite', (payload: RoomInviteEvent) => {
+      if (this.socket !== socket) return;
+      this.roomInviteListeners.forEach(fn => fn(payload));
+    });
+
+    socket.on('match:rematchInvite', (payload: RoomInviteEvent) => {
+      if (this.socket !== socket) return;
+      this.roomInviteListeners.forEach(fn => fn(payload));
     });
 
     socket.on('match:start', (payload: MatchStartEvent) => {
@@ -669,6 +735,54 @@ export class RealtimeClient {
       code: params.code,
       actionId: params.actionId ?? generateActionId(),
     });
+  }
+
+  onChatQuick(listener: (evt: ChatQuickEvent) => void): () => void {
+    this.chatQuickListeners.add(listener);
+    return () => {
+      this.chatQuickListeners.delete(listener);
+    };
+  }
+
+  onChatEmoji(listener: (evt: ChatEmojiEvent) => void): () => void {
+    this.chatEmojiListeners.add(listener);
+    return () => {
+      this.chatEmojiListeners.delete(listener);
+    };
+  }
+
+  onRoomInvite(listener: (evt: RoomInviteEvent) => void): () => void {
+    this.roomInviteListeners.add(listener);
+    return () => {
+      this.roomInviteListeners.delete(listener);
+    };
+  }
+
+  sendQuickChat(params: { matchId: string; messageId: string }) {
+    return this.emitAction<ChatQuickEvent>('chat:quick', {
+      matchId: params.matchId,
+      messageId: params.messageId,
+      actionId: generateActionId(),
+    });
+  }
+
+  sendEmojiReaction(params: { matchId: string; emojiId: string }) {
+    return this.emitAction<ChatEmojiEvent>('chat:emoji', {
+      matchId: params.matchId,
+      emojiId: params.emojiId,
+      actionId: generateActionId(),
+    });
+  }
+
+  sendRoomInvite(params: { targetUserId: string; roomCode: string }) {
+    return this.emitAction<{ delivered: boolean; roomCode: string }>(
+      'room:invite',
+      {
+        targetUserId: params.targetUserId,
+        roomCode: params.roomCode,
+        actionId: generateActionId(),
+      },
+    );
   }
 
   sendPing(ack?: (res: unknown) => void) {

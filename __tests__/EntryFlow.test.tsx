@@ -47,6 +47,26 @@ jest.mock('react-native-safe-area-context', () => {
   };
 });
 
+jest.mock('../src/services/realtimeClient', () => ({
+  realtimeClient: {
+    setCallbacks: jest.fn(),
+    connect: jest.fn(),
+    disconnect: jest.fn(),
+    getState: jest.fn(() => 'disconnected'),
+    onConnectionStateChange: jest.fn(() => () => {}),
+    onQueueStatus: jest.fn(() => () => {}),
+    onRoomUpdate: jest.fn(() => () => {}),
+    onRoomKicked: jest.fn(() => () => {}),
+    onMatchStart: jest.fn(() => () => {}),
+    onMatchDiceRolled: jest.fn(() => () => {}),
+    onMatchTokenMoved: jest.fn(() => () => {}),
+    onMatchTurnChanged: jest.fn(() => () => {}),
+    onMatchState: jest.fn(() => () => {}),
+    onMatchFinished: jest.fn(() => () => {}),
+    onMatchPlayerStatus: jest.fn(() => () => {}),
+  },
+}));
+
 const flushMicrotasks = async () => {
   await ReactTestRenderer.act(async () => {
     await Promise.resolve();

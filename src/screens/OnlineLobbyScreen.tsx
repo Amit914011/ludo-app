@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   BackHandler,
+  Modal,
   ScrollView,
   Share,
   StyleSheet,
@@ -10,6 +11,13 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import TournamentsScreen from './TournamentsScreen';
+import {
+  fetchModesConfig,
+  fetchTiersConfig,
+  type GameModeConfig,
+  type MatchTierConfig,
+} from '../services/walletApi';
 import {
   realtimeClient,
   type MatchStartEvent,
@@ -23,6 +31,8 @@ export type OnlineLobbyMode = 'quickMatch' | 'privateRoom';
 export type OnlineLobbyScreenProps = {
   initialMode: OnlineLobbyMode;
   currentUserId: string;
+  userCoins?: number;
+  accessToken?: string | null;
   onBack: () => void;
   onMatchStart?: (match: MatchStartEvent) => void;
 };
@@ -43,16 +53,40 @@ const FRIENDLY_ERROR: Record<string, string> = {
   PLAYERS_NOT_READY: 'All players must be ready before starting.',
   UNAUTHORIZED: 'Only the room host can perform that action.',
   CONNECTION_ERROR: 'Not connected to the game server. Please try again.',
+  INSUFFICIENT_COINS: 'Not enough coins for this table.',
+  FEATURE_DISABLED: 'Paid coin tables are currently disabled.',
 };
 
 export default function OnlineLobbyScreen({
   initialMode,
   currentUserId,
+  userCoins = 0,
+  accessToken = null,
   onBack,
   onMatchStart,
 }: OnlineLobbyScreenProps) {
   const [tab, setTab] = useState<OnlineLobbyMode>(initialMode);
+  const [showTournaments, setShowTournaments] = useState(false);
   const [playerCount, setPlayerCount] = useState<2 | 4>(2);
+  const [tiers, setTiers] = useState<MatchTierConfig[]>([]);
+  const [modes, setModes] = useState<GameModeConfig[]>([
+    {
+      id: 'classic@1',
+      name: 'Classic',
+      description: 'Traditional 4-token Ludo rules.',
+      enabled: true,
+      tokensPerPlayer: 4,
+      timeLimitSeconds: null,
+      xpMultiplier: 1,
+      rewardMultiplier: 1,
+    },
+  ]);
+  const [selectedModeId, setSelectedModeId] = useState<string>('classic@1');
+  const [liveTiersEnabled, setLiveTiersEnabled] = useState(false);
+  const [tiersLoading, setTiersLoading] = useState(false);
+  const [selectedTierId, setSelectedTierId] = useState<string>('free');
+  const [showEntryConfirm, setShowEntryConfirm] = useState(false);
+  const [showLowCoinsModal, setShowLowCoinsModal] = useState(false);
   const [roomCodeInput, setRoomCodeInput] = useState('');
   const [queueState, setQueueState] = useState<QueueStatusEvent | null>(null);
   const [room, setRoom] = useState<RoomUpdateEvent | null>(null);
@@ -104,6 +138,34 @@ export default function OnlineLobbyScreen({
     };
   }, [onMatchStart]);
 
+  useEffect(() => {
+    let active = true;
+    setTiersLoading(true);
+    fetchTiersConfig()
+      .then(cfg => {
+        if (!active) return;
+        setTiers(cfg.tiers || []);
+        setLiveTiersEnabled(Boolean(cfg.liveCoinTiersEnabled));
+      })
+      .catch(() => {
+        // Keep free tier available even if tier config fetch fails
+      })
+      .finally(() => {
+        if (active) setTiersLoading(false);
+      });
+    fetchModesConfig()
+      .then(cfg => {
+        if (!active || !cfg?.modes?.length) return;
+        setModes(cfg.modes);
+      })
+      .catch(() => {
+        // Keep Classic fallback when offline/unreachable
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const handleBackPress = useCallback(async () => {
     if (actionLockRef.current) return;
     if (queueState?.state === 'searching') {
@@ -141,14 +203,19 @@ export default function OnlineLobbyScreen({
     }
   };
 
-  const handleFindMatch = () =>
+  const selectedTier = tiers.find(t => t.id === selectedTierId);
+
+  const executeJoinQueue = (tierId: string) =>
     runLocked(async () => {
       const res = await realtimeClient.joinQueue({
         players: playerCount,
-        tier: 'free',
-        rulesetId: 'classic@1',
+        tier: tierId,
+        rulesetId: selectedModeId,
       });
       if (!res.ok) {
+        if (res.code === 'INSUFFICIENT_COINS') {
+          setShowLowCoinsModal(true);
+        }
         setErrorMsg(mapError(res.code, res.message));
         return;
       }
@@ -163,6 +230,22 @@ export default function OnlineLobbyScreen({
         });
       }
     });
+
+  const handleFindMatch = () => {
+    if (selectedTier && selectedTier.entryFee > 0) {
+      if (!liveTiersEnabled) {
+        setErrorMsg('Paid coin tables are currently disabled.');
+        return;
+      }
+      if (userCoins < selectedTier.entryFee) {
+        setShowLowCoinsModal(true);
+        return;
+      }
+      setShowEntryConfirm(true);
+      return;
+    }
+    void executeJoinQueue(selectedTierId || 'free');
+  };
 
   const handleCancelQueue = () =>
     runLocked(async () => {
@@ -182,7 +265,7 @@ export default function OnlineLobbyScreen({
     runLocked(async () => {
       const res = await realtimeClient.createRoom({
         players: playerCount,
-        rulesetId: 'classic@1',
+        rulesetId: selectedModeId,
       });
       if (!res.ok) {
         setErrorMsg(mapError(res.code, res.message));
@@ -290,6 +373,16 @@ export default function OnlineLobbyScreen({
   };
 
   const isSearching = queueState?.state === 'searching';
+
+  if (showTournaments && accessToken) {
+    return (
+      <TournamentsScreen
+        accessToken={accessToken}
+        currentUserId={currentUserId}
+        onBack={() => setShowTournaments(false)}
+      />
+    );
+  }
   const meInRoom = room?.players.find(p => p.userId === currentUserId) ?? null;
   const isHost = room?.hostId === currentUserId;
   const allReady =
@@ -311,7 +404,17 @@ export default function OnlineLobbyScreen({
         <Text style={styles.title}>
           {tab === 'quickMatch' ? 'QUICK MATCH' : 'PRIVATE ROOM'}
         </Text>
-        <View style={styles.headerSpacer} />
+        {accessToken ? (
+          <TouchableOpacity
+            accessibilityLabel="Open Tournaments"
+            style={styles.smallGoldBtn}
+            onPress={() => setShowTournaments(true)}
+          >
+            <Text style={styles.smallGoldBtnText}>TOURNAMENTS</Text>
+          </TouchableOpacity>
+        ) : (
+          <View style={styles.headerSpacer} />
+        )}
       </View>
 
       {!room && !isSearching && (
@@ -544,6 +647,86 @@ export default function OnlineLobbyScreen({
               </TouchableOpacity>
             </View>
 
+            <Text style={styles.cardLabel}>GAME MODE</Text>
+            <View style={styles.tiersWrap}>
+              {modes.map(m => {
+                const active = selectedModeId === m.id;
+                const chip = m.timeLimitSeconds
+                  ? `${m.tokensPerPlayer} tokens · ${Math.round(m.timeLimitSeconds / 60)} min`
+                  : `${m.tokensPerPlayer} tokens`;
+                return (
+                  <TouchableOpacity
+                    key={m.id}
+                    testID={`mode-card-${m.id}`}
+                    accessibilityLabel={`Select ${m.name} mode`}
+                    disabled={!m.enabled}
+                    style={[
+                      styles.tierCard,
+                      active && styles.tierCardActive,
+                      !m.enabled && styles.tierCardLocked,
+                    ]}
+                    onPress={() => setSelectedModeId(m.id)}
+                  >
+                    <View style={styles.tierTopRow}>
+                      <Text style={styles.tierName}>{m.name}</Text>
+                      <Text style={styles.tierFee}>
+                        {m.enabled ? chip : 'DISABLED'}
+                      </Text>
+                    </View>
+                    <Text style={styles.tierSub}>{m.description}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <Text style={styles.cardLabel}>SELECT TABLE</Text>
+            {tiersLoading ? (
+              <ActivityIndicator size="small" color="#F5C542" />
+            ) : (
+              <View style={styles.tiersWrap}>
+                {tiers.map(tier => {
+                  const isPaid = tier.entryFee > 0;
+                  const shortCoins = isPaid && userCoins < tier.entryFee;
+                  const locked = isPaid && (!liveTiersEnabled || shortCoins);
+                  const active = selectedTierId === tier.id;
+                  const prizePreview =
+                    playerCount === 2
+                      ? `Winner: ${tier.payouts2p[0] ?? 0}`
+                      : `1st: ${tier.payouts4p[0] ?? 0} • 2nd: ${tier.payouts4p[1] ?? 0}`;
+                  return (
+                    <TouchableOpacity
+                      key={tier.id}
+                      testID={`tier-card-${tier.id}`}
+                      accessibilityLabel={`Select ${tier.name}`}
+                      style={[
+                        styles.tierCard,
+                        active && styles.tierCardActive,
+                        locked && styles.tierCardLocked,
+                      ]}
+                      onPress={() => setSelectedTierId(tier.id)}
+                    >
+                      <View style={styles.tierTopRow}>
+                        <Text style={styles.tierName}>{tier.name}</Text>
+                        <Text style={styles.tierFee}>
+                          {tier.entryFee === 0
+                            ? 'FREE'
+                            : `${tier.entryFee} COINS`}
+                        </Text>
+                      </View>
+                      <Text style={styles.tierSub}>
+                        {tier.entryFee === 0 ? 'XP Only • No Stake' : prizePreview}
+                        {!liveTiersEnabled && isPaid
+                          ? ' • Disabled'
+                          : shortCoins
+                            ? ' • Insufficient Coins'
+                            : ''}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            )}
+
             <TouchableOpacity
               testID="find-match-btn"
               style={[styles.primaryBtn, isBusy && styles.btnDisabled]}
@@ -614,6 +797,59 @@ export default function OnlineLobbyScreen({
           </View>
         )}
       </ScrollView>
+
+      <Modal visible={showEntryConfirm} transparent animationType="fade">
+        <View style={styles.modalBackdrop}>
+          <View testID="entry-confirm-modal" style={styles.modalCard}>
+            <Text style={styles.modalTitle}>CONFIRM ENTRY</Text>
+            <Text style={styles.modalText}>
+              {selectedTier?.name} ({playerCount} Players) reserves{' '}
+              {selectedTier?.entryFee ?? 0} coins on queue join. Released if
+              cancelled before start.
+            </Text>
+            <View style={styles.countRow}>
+              <TouchableOpacity
+                style={styles.secondaryBtn}
+                onPress={() => setShowEntryConfirm(false)}
+              >
+                <Text style={styles.secondaryBtnText}>CANCEL</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                testID="confirm-paid-join-btn"
+                style={styles.primaryBtn}
+                onPress={() => {
+                  setShowEntryConfirm(false);
+                  void executeJoinQueue(selectedTierId);
+                }}
+              >
+                <Text style={styles.primaryBtnText}>JOIN</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={showLowCoinsModal} transparent animationType="fade">
+        <View style={styles.modalBackdrop}>
+          <View testID="insufficient-coins-modal" style={styles.modalCard}>
+            <Text style={styles.modalTitle}>NOT ENOUGH COINS</Text>
+            <Text style={styles.modalText}>
+              You need {selectedTier?.entryFee ?? 0} coins for{' '}
+              {selectedTier?.name}. Play Free Practice or earn coins from Daily
+              Rewards, Spin, and Missions.
+            </Text>
+            <TouchableOpacity
+              style={styles.primaryBtn}
+              onPress={() => {
+                setShowLowCoinsModal(false);
+                setSelectedTierId('free');
+              }}
+            >
+              <Text style={styles.primaryBtnText}>SWITCH TO FREE TABLE</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -912,5 +1148,69 @@ const styles = StyleSheet.create({
     color: '#E0F2FE',
     fontWeight: '700',
     fontSize: 13,
+  },
+  tiersWrap: {
+    gap: 8,
+  },
+  tierCard: {
+    backgroundColor: '#072C68',
+    borderRadius: 10,
+    borderWidth: 1.5,
+    borderColor: '#2B6FC9',
+    padding: 10,
+  },
+  tierCardActive: {
+    borderColor: '#F5C542',
+    backgroundColor: '#1452B3',
+  },
+  tierCardLocked: {
+    opacity: 0.72,
+  },
+  tierTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  tierName: {
+    color: '#FFFFFF',
+    fontWeight: '800',
+    fontSize: 14,
+  },
+  tierFee: {
+    color: '#F5C542',
+    fontWeight: '900',
+    fontSize: 13,
+  },
+  tierSub: {
+    color: '#B8D0F5',
+    fontWeight: '600',
+    fontSize: 11,
+    marginTop: 3,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(2, 10, 28, 0.78)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalCard: {
+    backgroundColor: '#0B3F8F',
+    borderRadius: 16,
+    borderWidth: 2,
+    borderColor: '#F5C542',
+    padding: 18,
+    gap: 12,
+  },
+  modalTitle: {
+    color: '#FFE49E',
+    fontWeight: '900',
+    fontSize: 16,
+    textAlign: 'center',
+  },
+  modalText: {
+    color: '#E0F2FE',
+    fontWeight: '600',
+    fontSize: 13,
+    textAlign: 'center',
   },
 });

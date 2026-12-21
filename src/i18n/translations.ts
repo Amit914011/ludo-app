@@ -1,0 +1,76 @@
+export type AppLanguage = 'en' | 'hi';
+
+export const TRANSLATIONS: Record<AppLanguage, Record<string, string>> = {
+  en: {
+    back: 'BACK',
+    sync: 'SYNC',
+    refresh: 'REFRESH',
+    settingsTitle: 'SETTINGS',
+    soundEffects: 'Sound Effects (Coming Soon)',
+    backgroundMusic: 'Background Music (Coming Soon)',
+    vibration: 'Vibration Feedback',
+    language: 'Language',
+    showOnlineStatus: 'Show Online Status to Friends',
+    notifications: 'Notifications',
+    notifFriendInvite: 'Friend Invites',
+    notifTournamentStarting: 'Tournament Starting',
+    notifDailyReward: 'Daily Reward Ready',
+    notifMatchFound: 'Match Found',
+    helpSupport: 'Help & Support',
+    termsPrivacy: 'Terms & Privacy',
+    comingSoon: 'Coming soon',
+    logout: 'LOGOUT',
+    deleteAccount: 'DELETE ACCOUNT',
+    deleteWarning:
+      'Your account will enter a 7-day cooling-off period before anonymization. Logging back in cancels deletion. Type DELETE to confirm:',
+    deleteConfirmBtn: 'CONFIRM DELETE',
+    cancel: 'CANCEL',
+    tournaments: 'TOURNAMENTS',
+    quickMatch: 'QUICK MATCH',
+    privateRoom: 'PRIVATE ROOM',
+    vipClub: 'VIP CLUB',
+    tagsBadges: 'TAGS & BADGES',
+    friendsSocial: 'FRIENDS & SOCIAL',
+    maintenanceTitle: 'ONLINE MAINTENANCE',
+    maintenanceBody:
+      'Online multiplayer is temporarily under maintenance. Offline Ludo remains available!',
+  },
+  hi: {
+    back: 'वापस',
+    sync: 'सिंक',
+    refresh: 'रीफ़्रेश',
+    settingsTitle: 'सेटिंग्स',
+    soundEffects: 'ध्वनि प्रभाव (जल्द आ रहा है)',
+    backgroundMusic: 'पृष्ठभूमि संगीत (जल्द आ रहा है)',
+    vibration: 'वाइब्रेशन फ़ीडबैक',
+    language: 'भाषा',
+    showOnlineStatus: 'दोस्तों को ऑनलाइन स्थिति दिखाएँ',
+    notifications: 'सूचनाएँ',
+    notifFriendInvite: 'मित्र निमंत्रण',
+    notifTournamentStarting: 'टूर्नामेंट शुरू होने वाला है',
+    notifDailyReward: 'दैनिक इनाम तैयार है',
+    notifMatchFound: 'मैच मिल गया',
+    helpSupport: 'सहायता और समर्थन',
+    termsPrivacy: 'शर्तें और गोपनीयता',
+    comingSoon: 'जल्द आ रहा है',
+    logout: 'लॉग आउट',
+    deleteAccount: 'खाता हटाएँ',
+    deleteWarning:
+      'डेटा हटाने से पहले 7 दिन की कूलिंग-ऑफ़ अवधि होगी। दोबारा लॉगिन करने से यह रद्द हो जाएगा। पुष्टि के लिए DELETE लिखें:',
+    deleteConfirmBtn: 'हटाने की पुष्टि करें',
+    cancel: 'रद्द करें',
+    tournaments: 'टूर्नामेंट',
+    quickMatch: 'क्विक मैच',
+    privateRoom: 'प्राइवेट रूम',
+    vipClub: 'VIP क्लब',
+    tagsBadges: 'टैग और बैज',
+    friendsSocial: 'दोस्त और सोशल',
+    maintenanceTitle: 'ऑनलाइन रखरखाव',
+    maintenanceBody:
+      'ऑनलाइन मल्टीप्लेयर अस्थायी रूप से रखरखाव में है। ऑफ़लाइन लूडो अभी भी उपलब्ध है!',
+  },
+};
+
+export function t(key: string, lang: AppLanguage = 'en'): string {
+  return TRANSLATIONS[lang]?.[key] ?? TRANSLATIONS.en[key] ?? key;
+}
