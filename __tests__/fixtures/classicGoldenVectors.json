@@ -1,0 +1,259 @@
+{
+  "rulesetId": "classic@1",
+  "vectors": [
+    {
+      "id": "yard-exit-and-blocked-roll",
+      "description": "Rolling non-6 with all tokens in yard passes turn; rolling 6 exits yard to 1 and grants extra turn",
+      "players": 2,
+      "humanColor": "green",
+      "initialTokens": {
+        "red": [0, 0, 0, 0],
+        "green": [0, 0, 0, 0],
+        "yellow": [0, 0, 0, 0],
+        "blue": [0, 0, 0, 0]
+      },
+      "initialTurnIdx": 0,
+      "steps": [
+        {
+          "action": "roll",
+          "dice": 4,
+          "expectedPhase": "roll",
+          "expectedTurnColor": "blue",
+          "expectedSixes": 0,
+          "expectedValidMoves": []
+        },
+        {
+          "action": "roll",
+          "dice": 6,
+          "expectedPhase": "move",
+          "expectedTurnColor": "blue",
+          "expectedSixes": 1,
+          "expectedValidMoves": [0, 1, 2, 3]
+        },
+        {
+          "action": "move",
+          "tokenIndex": 0,
+          "expectedPhase": "roll",
+          "expectedTurnColor": "blue",
+          "expectedSixes": 1,
+          "expectedTokens": {
+            "blue": [1, 0, 0, 0]
+          }
+        }
+      ]
+    },
+    {
+      "id": "three-consecutive-sixes-forfeit",
+      "description": "Rolling three consecutive sixes forfeits the third six and passes the turn",
+      "players": 2,
+      "humanColor": "green",
+      "initialTokens": {
+        "red": [0, 0, 0, 0],
+        "green": [1, 0, 0, 0],
+        "yellow": [0, 0, 0, 0],
+        "blue": [0, 0, 0, 0]
+      },
+      "initialTurnIdx": 0,
+      "steps": [
+        { "action": "roll", "dice": 6, "expectedPhase": "move", "expectedTurnColor": "green", "expectedSixes": 1 },
+        { "action": "move", "tokenIndex": 0, "expectedPhase": "roll", "expectedTurnColor": "green", "expectedTokens": { "green": [7, 0, 0, 0] } },
+        { "action": "roll", "dice": 6, "expectedPhase": "move", "expectedTurnColor": "green", "expectedSixes": 2 },
+        { "action": "move", "tokenIndex": 0, "expectedPhase": "roll", "expectedTurnColor": "green", "expectedTokens": { "green": [13, 0, 0, 0] } },
+        {
+          "action": "roll",
+          "dice": 6,
+          "expectedPhase": "roll",
+          "expectedTurnColor": "blue",
+          "expectedSixes": 0,
+          "expectedTokens": { "green": [13, 0, 0, 0] }
+        }
+      ]
+    },
+    {
+      "id": "capture-on-unsafe-cell-grants-extra-turn",
+      "description": "Green moving from 24 by 4 lands on trackIndex 27, capturing Blue at 2 and earning an extra turn",
+      "players": 2,
+      "humanColor": "green",
+      "initialTokens": {
+        "red": [0, 0, 0, 0],
+        "green": [24, 0, 0, 0],
+        "yellow": [0, 0, 0, 0],
+        "blue": [2, 0, 0, 0]
+      },
+      "initialTurnIdx": 0,
+      "steps": [
+        { "action": "roll", "dice": 4, "expectedPhase": "move", "expectedTurnColor": "green", "expectedValidMoves": [0] },
+        {
+          "action": "move",
+          "tokenIndex": 0,
+          "expectedPhase": "roll",
+          "expectedTurnColor": "green",
+          "expectedTokens": {
+            "green": [28, 0, 0, 0],
+            "blue": [0, 0, 0, 0]
+          }
+        }
+      ]
+    },
+    {
+      "id": "safe-square-prevents-capture",
+      "description": "Green moving from 31 by 4 lands on safe trackIndex 34, coexisting with Blue at 9 and passing turn",
+      "players": 2,
+      "humanColor": "green",
+      "initialTokens": {
+        "red": [0, 0, 0, 0],
+        "green": [31, 0, 0, 0],
+        "yellow": [0, 0, 0, 0],
+        "blue": [9, 0, 0, 0]
+      },
+      "initialTurnIdx": 0,
+      "steps": [
+        { "action": "roll", "dice": 4, "expectedPhase": "move", "expectedTurnColor": "green", "expectedValidMoves": [0] },
+        {
+          "action": "move",
+          "tokenIndex": 0,
+          "expectedPhase": "roll",
+          "expectedTurnColor": "blue",
+          "expectedTokens": {
+            "green": [35, 0, 0, 0],
+            "blue": [9, 0, 0, 0]
+          }
+        }
+      ]
+    },
+    {
+      "id": "exact-finish-and-overshoot-rejection",
+      "description": "Token at 55 cannot move on 4 (overshoot); finishes at 57 on 2 and grants extra turn for 3rd token",
+      "players": 2,
+      "humanColor": "green",
+      "initialTokens": {
+        "red": [0, 0, 0, 0],
+        "green": [57, 57, 55, 10],
+        "yellow": [0, 0, 0, 0],
+        "blue": [5, 0, 0, 0]
+      },
+      "initialTurnIdx": 0,
+      "steps": [
+        {
+          "action": "roll",
+          "dice": 4,
+          "expectedPhase": "move",
+          "expectedTurnColor": "green",
+          "expectedValidMoves": [3]
+        },
+        {
+          "action": "invalidMove",
+          "tokenIndex": 2,
+          "expectedPhase": "move",
+          "expectedTurnColor": "green",
+          "expectedTokens": { "green": [57, 57, 55, 10] }
+        },
+        {
+          "action": "move",
+          "tokenIndex": 3,
+          "expectedPhase": "roll",
+          "expectedTurnColor": "blue",
+          "expectedTokens": { "green": [57, 57, 55, 14] }
+        },
+        {
+          "action": "roll",
+          "dice": 1,
+          "expectedPhase": "move",
+          "expectedTurnColor": "blue",
+          "expectedValidMoves": [0]
+        },
+        {
+          "action": "move",
+          "tokenIndex": 0,
+          "expectedPhase": "roll",
+          "expectedTurnColor": "green",
+          "expectedTokens": { "blue": [6, 0, 0, 0] }
+        },
+        {
+          "action": "roll",
+          "dice": 2,
+          "expectedPhase": "move",
+          "expectedTurnColor": "green",
+          "expectedValidMoves": [2, 3]
+        },
+        {
+          "action": "move",
+          "tokenIndex": 2,
+          "expectedPhase": "roll",
+          "expectedTurnColor": "green",
+          "expectedTokens": { "green": [57, 57, 57, 14] }
+        }
+      ]
+    },
+    {
+      "id": "two-player-win-blocks-post-win-actions",
+      "description": "4th token reaching 57 wins 2P match, sets phase over, and rejects post-win rolls/moves",
+      "players": 2,
+      "humanColor": "green",
+      "initialTokens": {
+        "red": [0, 0, 0, 0],
+        "green": [57, 57, 57, 55],
+        "yellow": [0, 0, 0, 0],
+        "blue": [12, 0, 0, 0]
+      },
+      "initialTurnIdx": 0,
+      "steps": [
+        { "action": "roll", "dice": 2, "expectedPhase": "move", "expectedTurnColor": "green", "expectedValidMoves": [3] },
+        {
+          "action": "move",
+          "tokenIndex": 3,
+          "expectedPhase": "over",
+          "expectedWinners": ["green"],
+          "expectedRanking": ["green", "blue"],
+          "expectedTokens": { "green": [57, 57, 57, 57] }
+        },
+        {
+          "action": "roll",
+          "dice": 6,
+          "expectedPhase": "over",
+          "expectedWinners": ["green"],
+          "expectedTokens": { "green": [57, 57, 57, 57] }
+        }
+      ]
+    },
+    {
+      "id": "four-player-sequential-finishing-and-skip",
+      "description": "Finished players are skipped in turn order; 3rd finisher ends 4P match with 4th ranked last",
+      "players": 4,
+      "humanColor": "red",
+      "initialTokens": {
+        "red": [57, 57, 57, 56],
+        "green": [57, 57, 57, 56],
+        "yellow": [57, 57, 57, 56],
+        "blue": [10, 0, 0, 0]
+      },
+      "initialTurnIdx": 0,
+      "steps": [
+        { "action": "roll", "dice": 1, "expectedPhase": "move", "expectedTurnColor": "red" },
+        {
+          "action": "move",
+          "tokenIndex": 3,
+          "expectedPhase": "roll",
+          "expectedTurnColor": "green",
+          "expectedWinners": ["red"]
+        },
+        { "action": "roll", "dice": 1, "expectedPhase": "move", "expectedTurnColor": "green" },
+        {
+          "action": "move",
+          "tokenIndex": 3,
+          "expectedPhase": "roll",
+          "expectedTurnColor": "yellow",
+          "expectedWinners": ["red", "green"]
+        },
+        { "action": "roll", "dice": 1, "expectedPhase": "move", "expectedTurnColor": "yellow" },
+        {
+          "action": "move",
+          "tokenIndex": 3,
+          "expectedPhase": "over",
+          "expectedWinners": ["red", "green", "yellow"],
+          "expectedRanking": ["red", "green", "yellow", "blue"]
+        }
+      ]
+    }
+  ]
+}

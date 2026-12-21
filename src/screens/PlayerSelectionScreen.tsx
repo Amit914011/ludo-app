@@ -1,0 +1,481 @@
+import React, { useState } from 'react';
+import {
+  Image,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import Svg, {
+  Circle,
+  Defs,
+  Ellipse,
+  LinearGradient,
+  Path,
+  RadialGradient,
+  Rect,
+  Stop,
+} from 'react-native-svg';
+
+const BACKGROUND = require('../assets/backgroundImage.webp');
+const LUDO_IMAGE = require('../assets/ludoUI.png');
+
+type PlayerColor = 'blue' | 'red' | 'green' | 'yellow';
+
+type Props = {
+  mode: 'computer' | 'local';
+  onBack: () => void;
+  onStart: (
+    mode: 'computer' | 'local',
+    players: 2 | 4,
+    color: PlayerColor,
+  ) => void;
+};
+
+const GOLD = '#FFC21A';
+
+const COLORS: {
+  key: PlayerColor;
+  main: string;
+  light: string;
+  dark: string;
+}[] = [
+  { key: 'blue', main: '#1EA0F0', light: '#7AD0FF', dark: '#0A5FA8' },
+  { key: 'red', main: '#C81818', light: '#FF6A6A', dark: '#780808' },
+  { key: 'green', main: '#0F8A3C', light: '#4FD07A', dark: '#06501F' },
+  { key: 'yellow', main: '#F2D21B', light: '#FFF37A', dark: '#B39500' },
+];
+
+/* ---------- Map-pin marker ---------- */
+const Pin = ({
+  color,
+  size,
+}: {
+  color: (typeof COLORS)[number];
+  size: number;
+}) => (
+  <Svg width={size} height={size * 1.3} viewBox="0 0 100 130">
+    <Defs>
+      <LinearGradient id="pinBody" x1="0" y1="0" x2="1" y2="1">
+        <Stop offset="0" stopColor="#FFFFFF" />
+        <Stop offset="1" stopColor="#B4BFD2" />
+      </LinearGradient>
+      <RadialGradient id={`dot_${color.key}`} cx="0.35" cy="0.3" r="0.9">
+        <Stop offset="0" stopColor={color.light} />
+        <Stop offset="0.55" stopColor={color.main} />
+        <Stop offset="1" stopColor={color.dark} />
+      </RadialGradient>
+    </Defs>
+    <Path
+      d="M50 126 C50 126 6 72 6 46 A44 44 0 0 1 94 46 C94 72 50 126 50 126 Z"
+      fill="url(#pinBody)"
+      stroke="#8E99AE"
+      strokeWidth="3"
+      strokeLinejoin="round"
+    />
+    <Circle
+      cx="50"
+      cy="46"
+      r="28"
+      fill={`url(#dot_${color.key})`}
+      stroke={color.dark}
+      strokeWidth="3"
+    />
+    <Ellipse cx="41" cy="34" rx="10" ry="6" fill="#FFFFFF" opacity={0.35} />
+  </Svg>
+);
+
+const Tick = ({
+  size,
+  color = '#FFFFFF',
+}: {
+  size: number;
+  color?: string;
+}) => (
+  <Svg width={size} height={size} viewBox="0 0 100 100">
+    <Path
+      d="M20 54 L42 76 L80 26"
+      stroke={color}
+      strokeWidth="15"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      fill="none"
+    />
+  </Svg>
+);
+
+const BackIcon = ({ size }: { size: number }) => (
+  <Svg width={size} height={size} viewBox="0 0 100 100">
+    <Path
+      d="M30 40 L12 58 L30 76 M12 58 L66 58 C84 58 90 44 82 32 C76 24 66 22 56 22 L40 22"
+      stroke={GOLD}
+      strokeWidth="11"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      fill="none"
+    />
+  </Svg>
+);
+
+/* ---------- Blue panel with radial glow ---------- */
+const Panel = ({
+  children,
+  style,
+}: {
+  children: React.ReactNode;
+  style?: any;
+}) => (
+  <View style={[styles.panel, style]}>
+    <Svg
+      width="100%"
+      height="100%"
+      preserveAspectRatio="none"
+      style={StyleSheet.absoluteFill}
+    >
+      <Defs>
+        <RadialGradient id="panelGlow" cx="0.5" cy="0.5" r="0.75">
+          <Stop offset="0" stopColor="#0B5CD6" />
+          <Stop offset="0.7" stopColor="#063C93" />
+          <Stop offset="1" stopColor="#03225E" />
+        </RadialGradient>
+      </Defs>
+      <Rect width="100%" height="100%" fill="url(#panelGlow)" />
+    </Svg>
+    {children}
+  </View>
+);
+
+export default function PlayerSelectionScreen({
+  mode,
+  onBack,
+  onStart,
+}: Props) {
+  const { width } = useWindowDimensions();
+  const s = width / 1080; // reference design is 1080 wide
+
+  const [players, setPlayers] = useState<2 | 4>(4);
+  const [color, setColor] = useState<PlayerColor>('green');
+
+  const titleStyle = {
+    color: GOLD,
+    fontSize: 74 * s,
+    fontWeight: '900' as const,
+    textAlign: 'center' as const,
+    textShadowColor: '#7A4A00',
+    textShadowOffset: { width: 0, height: 4 * s },
+    textShadowRadius: 6 * s,
+    letterSpacing: 1,
+  };
+
+  return (
+    <View style={styles.root}>
+      <StatusBar hidden />
+
+      {/* dimmed background */}
+      <Image
+        source={BACKGROUND}
+        resizeMode="cover"
+        style={StyleSheet.absoluteFill}
+      />
+      <View
+        pointerEvents="none"
+        style={[
+          StyleSheet.absoluteFill,
+          { backgroundColor: 'rgba(2, 8, 28, 0.82)' },
+        ]}
+      />
+
+      <SafeAreaView style={styles.safe}>
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+          bounces={false}
+        >
+          {/* LUDO IMAGE (above the mode badge) */}
+          <Image
+            source={LUDO_IMAGE}
+            resizeMode="contain"
+            style={{
+              width: 460 * s,
+              height: 460 * s,
+              alignSelf: 'center',
+              marginBottom: 30 * s,
+            }}
+            accessibilityLabel="Ludo board"
+          />
+
+          {/* mode badge */}
+          <View
+            style={[
+              styles.modeBadge,
+              {
+                borderWidth: 3 * s,
+                borderRadius: 40 * s,
+                paddingHorizontal: 34 * s,
+                paddingVertical: 12 * s,
+                marginBottom: 30 * s,
+              },
+            ]}
+          >
+            <Text
+              style={{
+                color: '#FFFFFF',
+                fontSize: 34 * s,
+                fontWeight: '900',
+                letterSpacing: 1,
+              }}
+            >
+              {mode === 'computer'
+                ? '🤖  PLAY WITH COMPUTER'
+                : '👥  LOCAL MULTIPLAYER'}
+            </Text>
+          </View>
+
+          {/* ===== SELECT YOUR COLOR ===== */}
+          <Panel
+            style={{
+              marginHorizontal: 74 * s,
+              borderWidth: 4 * s,
+              paddingTop: 30 * s,
+              paddingBottom: 60 * s,
+            }}
+          >
+            <Text style={titleStyle}>SELECT YOUR COLOR</Text>
+
+            <View
+              style={[
+                styles.row,
+                { marginTop: 34 * s, paddingHorizontal: 40 * s },
+              ]}
+            >
+              {COLORS.map(c => (
+                <TouchableOpacity
+                  key={c.key}
+                  style={styles.colorCell}
+                  activeOpacity={0.8}
+                  onPress={() => setColor(c.key)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${c.key} color`}
+                  accessibilityState={{ selected: color === c.key }}
+                >
+                  <Pin color={c} size={120 * s} />
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <View
+              style={[
+                styles.row,
+                { marginTop: 44 * s, paddingHorizontal: 40 * s },
+              ]}
+            >
+              {COLORS.map(c => {
+                const selected = color === c.key;
+                return (
+                  <TouchableOpacity
+                    key={c.key}
+                    style={styles.colorCell}
+                    activeOpacity={0.8}
+                    onPress={() => setColor(c.key)}
+                  >
+                    <View
+                      style={{
+                        width: 130 * s,
+                        height: 130 * s,
+                        borderRadius: 65 * s,
+                        borderWidth: selected ? 5 * s : 3 * s,
+                        borderColor: selected ? '#D8FFE4' : c.main,
+                        backgroundColor: selected ? c.main : 'transparent',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        elevation: selected ? 6 : 0,
+                      }}
+                    >
+                      {selected && <Tick size={84 * s} />}
+                    </View>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </Panel>
+
+          {/* ===== SELECT PLAYERS ===== */}
+          <Panel
+            style={{
+              marginHorizontal: 74 * s,
+              marginTop: 14 * s,
+              borderWidth: 4 * s,
+              paddingTop: 22 * s,
+              paddingBottom: 46 * s,
+            }}
+          >
+            <Text style={titleStyle}>SELECT PLAYERS</Text>
+
+            <View style={{ alignItems: 'center', marginTop: 20 * s }}>
+              {([2, 4] as const).map((count, i) => {
+                const selected = players === count;
+                return (
+                  <TouchableOpacity
+                    key={count}
+                    activeOpacity={0.8}
+                    onPress={() => setPlayers(count)}
+                    style={[
+                      styles.radioRow,
+                      { marginTop: i === 0 ? 0 : 36 * s, width: 520 * s },
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${count} players`}
+                    accessibilityState={{ selected }}
+                  >
+                    <View
+                      style={{
+                        width: 104 * s,
+                        height: 104 * s,
+                        borderRadius: 52 * s,
+                        borderWidth: 7 * s,
+                        borderColor: GOLD,
+                        backgroundColor: '#052F78',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        elevation: 6,
+                      }}
+                    >
+                      {selected && <Tick size={70 * s} color={GOLD} />}
+                    </View>
+                    <Text
+                      style={{
+                        flex: 1,
+                        marginLeft: 36 * s,
+                        color: '#FFFFFF',
+                        fontSize: 72 * s,
+                        fontWeight: '900',
+                        textShadowColor: '#021743',
+                        textShadowOffset: { width: 0, height: 3 * s },
+                        textShadowRadius: 4 * s,
+                      }}
+                    >
+                      {count} PLAYERS
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </Panel>
+
+          {/* ===== PLAY BUTTON ===== */}
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={() => onStart(mode, players, color)}
+            accessibilityRole="button"
+            accessibilityLabel="Play"
+            style={{
+              alignSelf: 'center',
+              marginTop: 40 * s,
+              width: 300 * s,
+              height: 100 * s,
+              borderRadius: 50 * s,
+              borderWidth: 6 * s,
+              borderColor: GOLD,
+              backgroundColor: '#1F63D6',
+              alignItems: 'center',
+              justifyContent: 'center',
+              elevation: 12,
+              shadowColor: GOLD,
+              shadowOpacity: 0.9,
+              shadowRadius: 14,
+              shadowOffset: { width: 0, height: 0 },
+            }}
+          >
+            <Text
+              style={{
+                color: '#FFFFFF',
+                fontSize: 62 * s,
+                fontWeight: '900',
+                fontStyle: 'italic',
+                textShadowColor: '#02204F',
+                textShadowOffset: { width: 2 * s, height: 3 * s },
+                textShadowRadius: 3 * s,
+              }}
+            >
+              Play
+            </Text>
+          </TouchableOpacity>
+
+          {/* space so the content never hides behind the back button */}
+          <View style={{ height: 150 * s }} />
+        </ScrollView>
+
+        {/* ===== BACK BUTTON (bottom-left) ===== */}
+        <TouchableOpacity
+          activeOpacity={0.85}
+          onPress={onBack}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+          style={{
+            position: 'absolute',
+            left: 24 * s,
+            bottom: 24 * s,
+            width: 130 * s,
+            height: 120 * s,
+            borderRadius: 34 * s,
+            borderWidth: 6 * s,
+            borderColor: GOLD,
+            backgroundColor: '#0A47A0',
+            alignItems: 'center',
+            justifyContent: 'center',
+            elevation: 10,
+          }}
+        >
+          <BackIcon size={74 * s} />
+        </TouchableOpacity>
+      </SafeAreaView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    backgroundColor: '#061638',
+  },
+  safe: {
+    flex: 1,
+    backgroundColor: 'transparent',
+  },
+  scrollContent: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    paddingTop: 10,
+  },
+  modeBadge: {
+    alignSelf: 'center',
+    backgroundColor: 'rgba(10, 71, 160, 0.9)',
+    borderColor: GOLD,
+  },
+  panel: {
+    borderColor: GOLD,
+    borderRadius: 10,
+    borderWidth: 4,
+    overflow: 'hidden',
+    shadowColor: GOLD,
+    shadowOpacity: 0.7,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 0 },
+    elevation: 5,
+  },
+  row: {
+    flexDirection: 'row',
+  },
+  colorCell: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  radioRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+});
