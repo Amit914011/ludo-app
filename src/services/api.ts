@@ -1,6 +1,7 @@
 
-const API_BASE_URL = 'http://192.168.1.33:5000/api';
-// const API_BASE_URL = 'https://apiludo.onrender.com/api';
+const API_BASE_URL = 'https://apiludo.onrender.com/api';
+// const API_BASE_URL = 'http://192.168.1.33:5000/api';
+
 export const SOCKET_BASE_URL = API_BASE_URL.replace(/\/api\/?$/, '');
 
 type RequestOptions = {
@@ -46,7 +47,7 @@ export async function apiRequest<T>(
     });
   } catch {
     throw new Error(
-      'Unable to connect to the backend. Please check the server and USB connection.',
+      'Unable to connect to the live backend. Please check your internet connection and server status.',
     );
   }
 
