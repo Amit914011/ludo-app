@@ -2,7 +2,9 @@ import React from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { PColor } from '../game/gameLogic';
 import { GOLD, THEME } from '../game/ludoTheme';
+import { FONTS } from '../theme/typography';
 import Dice3D, { DICE_BORDER, DICE_SVG, DICE_TILE } from './Dice';
+import PlayerAvatar from './PlayerAvatar';
 import { TokenPin } from './Token';
 
 export type PlayerPanelProps = {
@@ -18,6 +20,9 @@ export type PlayerPanelProps = {
   diceValue: number;
   diceRolling: boolean;
   onRoll: () => void;
+  avatarId?: string;
+  statusLabel?: string;
+  diceTestID?: string;
 };
 
 const PlayerPanel = React.memo(function PlayerPanel({
@@ -33,6 +38,9 @@ const PlayerPanel = React.memo(function PlayerPanel({
   diceValue,
   diceRolling,
   onRoll,
+  avatarId,
+  statusLabel,
+  diceTestID,
 }: PlayerPanelProps) {
   if (!active) {
     return <View style={styles.panelSpacer} />;
@@ -51,7 +59,18 @@ const PlayerPanel = React.memo(function PlayerPanel({
         },
       ]}
     >
-      <TokenPin color={color} size={32} />
+      {avatarId ? (
+        <PlayerAvatar id={avatarId} size={42} />
+      ) : (
+        <TokenPin color={color} size={32} />
+      )}
+      {statusLabel ? (
+        <View style={styles.statusTag}>
+          <Text style={styles.statusTagText} numberOfLines={1}>
+            {statusLabel}
+          </Text>
+        </View>
+      ) : null}
     </View>
   );
 
@@ -71,6 +90,7 @@ const PlayerPanel = React.memo(function PlayerPanel({
     </View>
   ) : (
     <Pressable
+      testID={diceTestID}
       disabled={!canRoll}
       onPress={onRoll}
       hitSlop={10}
@@ -121,12 +141,13 @@ const PlayerPanel = React.memo(function PlayerPanel({
 
 const styles = StyleSheet.create({
   panel: {
+    flex: 1,
+    maxWidth: 172,
     flexDirection: 'row',
     alignItems: 'center',
-    width: 172,
     justifyContent: 'center',
   },
-  panelSpacer: { width: 172, height: 70 },
+  panelSpacer: { flex: 1, maxWidth: 172, height: 70 },
   avatarBox: {
     width: 56,
     height: 62,
@@ -161,8 +182,24 @@ const styles = StyleSheet.create({
   finishedRankText: {
     color: GOLD,
     fontSize: 16,
-    fontWeight: '900',
+    fontFamily: FONTS.display,
     letterSpacing: 0.6,
+    includeFontPadding: false,
+  },
+  statusTag: {
+    position: 'absolute',
+    bottom: -6,
+    backgroundColor: '#061638',
+    borderWidth: 1,
+    borderColor: '#38BDF8',
+    borderRadius: 6,
+    paddingHorizontal: 4,
+    paddingVertical: 1,
+  },
+  statusTagText: {
+    color: '#E0F2FE',
+    fontSize: 8.5,
+    fontFamily: FONTS.bold,
   },
 });
 

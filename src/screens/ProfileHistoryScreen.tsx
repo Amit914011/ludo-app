@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import TagsBadgesScreen from './TagsBadgesScreen';
 import VipClubScreen from './VipClubScreen';
+import PlayerAvatar from '../components/PlayerAvatar';
 import {
   fetchMatchHistoryApi,
   fetchMyProfileApi,
@@ -19,11 +20,13 @@ import {
 
 export type ProfileHistoryScreenProps = {
   accessToken: string;
+  onOpenSettings?: () => void;
   onBack: () => void;
 };
 
 export default function ProfileHistoryScreen({
   accessToken,
+  onOpenSettings,
   onBack,
 }: ProfileHistoryScreenProps) {
   const [profile, setProfile] = useState<ProfileSummary | null>(null);
@@ -59,11 +62,15 @@ export default function ProfileHistoryScreen({
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (subView !== 'none') {
+        setSubView('none');
+        return true;
+      }
       onBack();
       return true;
     });
     return () => sub.remove();
-  }, [onBack]);
+  }, [onBack, subView]);
 
   const loadMore = async () => {
     if (!hasMore || !nextCursor) return;
@@ -93,9 +100,7 @@ export default function ProfileHistoryScreen({
   return (
     <View style={styles.root}>
       <View style={styles.header}>
-        <TouchableOpacity style={styles.headerBtn} onPress={onBack}>
-          <Text style={styles.headerBtnText}>BACK</Text>
-        </TouchableOpacity>
+        <View style={{ width: 64 }} />
         <Text style={styles.title}>PROFILE & HISTORY</Text>
         <TouchableOpacity style={styles.headerBtn} onPress={() => void load()}>
           <Text style={styles.headerBtnText}>REFRESH</Text>
@@ -118,10 +123,28 @@ export default function ProfileHistoryScreen({
           ListHeaderComponent={
             profile ? (
               <View style={styles.profileCard}>
-                <Text style={styles.name}>{profile.displayName}</Text>
-                <Text style={styles.sub}>
-                  ID: {profile.playerId || '—'} • Lv.{profile.level} ({profile.xp} XP)
-                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 8 }}>
+                  <PlayerAvatar
+                    id={profile.avatar}
+                    imageUrl={profile.profileImageUrl}
+                    size={54}
+                  />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.name}>{profile.displayName}</Text>
+                    <Text style={styles.sub}>
+                      @{profile.username} • ID: {profile.playerId || '—'} • Lv.{profile.level} ({profile.xp} XP)
+                    </Text>
+                  </View>
+                  {onOpenSettings ? (
+                    <TouchableOpacity
+                      testID="profile-open-settings-btn"
+                      style={styles.headerBtn}
+                      onPress={onOpenSettings}
+                    >
+                      <Text style={styles.headerBtnText}>EDIT / PHOTO</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
                 <View style={styles.statsRow}>
                   <View style={styles.statBox}>
                     <Text style={styles.statVal}>{profile.stats.matchesPlayed}</Text>

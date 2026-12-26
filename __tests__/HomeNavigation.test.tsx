@@ -1,0 +1,536 @@
+import React from 'react';
+import ReactTestRenderer from 'react-test-renderer';
+import * as Keychain from 'react-native-keychain';
+import App from '../App';
+import HomeScreen from '../src/screens/HomeScreen';
+import LoginScreen from '../src/screens/LoginScreen';
+import RegisterScreen from '../src/screens/RegisterScreen';
+import PlayerSelectionScreen from '../src/screens/PlayerSelectionScreen';
+import GameScreen from '../src/screens/GameScreen';
+import OnlineLobbyScreen from '../src/screens/OnlineLobbyScreen';
+import GameModeCard from '../src/components/home/GameModeCard';
+import { SPLASH_DURATION_MS } from '../src/screens/SplashScreen';
+import * as serviceApi from '../src/services/serviceApi';
+import * as socialApi from '../src/services/socialApi';
+import * as walletApi from '../src/services/walletApi';
+
+jest.mock('react-native-svg', () => {
+  const MockSvg = 'Svg';
+  return {
+    __esModule: true,
+    default: MockSvg,
+    Circle: 'Circle',
+    Defs: 'Defs',
+    Ellipse: 'Ellipse',
+    G: 'G',
+    Line: 'Line',
+    LinearGradient: 'LinearGradient',
+    Path: 'Path',
+    Polygon: 'Polygon',
+    RadialGradient: 'RadialGradient',
+    Rect: 'Rect',
+    Stop: 'Stop',
+    Text: 'Text',
+  };
+});
+
+jest.mock('react-native-safe-area-context', () => {
+  const { View } = require('react-native');
+  return {
+    SafeAreaView: View,
+    SafeAreaProvider: View,
+    useSafeAreaInsets: () => ({ top: 24, bottom: 16, left: 0, right: 0 }),
+  };
+});
+
+jest.mock('../src/services/realtimeClient', () => ({
+  realtimeClient: {
+    setCallbacks: jest.fn(),
+    connect: jest.fn(),
+    disconnect: jest.fn(),
+    getState: jest.fn(() => 'disconnected'),
+    onConnectionStateChange: jest.fn(() => () => {}),
+    onQueueStatus: jest.fn(() => () => {}),
+    onRoomUpdate: jest.fn(() => () => {}),
+    onRoomKicked: jest.fn(() => () => {}),
+    onMatchStart: jest.fn(() => () => {}),
+    onMatchDiceRolled: jest.fn(() => () => {}),
+    onMatchTokenMoved: jest.fn(() => () => {}),
+    onMatchTurnChanged: jest.fn(() => () => {}),
+    onMatchState: jest.fn(() => () => {}),
+    onMatchFinished: jest.fn(() => () => {}),
+    onMatchPlayerStatus: jest.fn(() => () => {}),
+    onPresenceStats: jest.fn(() => () => {}),
+  },
+}));
+
+const flushMicrotasks = async () => {
+  await ReactTestRenderer.act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+};
+
+describe('Home Screen 4-Card Navigation Flow', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.clearAllMocks();
+    (Keychain.getGenericPassword as jest.Mock).mockResolvedValue(false);
+    (Keychain.setGenericPassword as jest.Mock).mockResolvedValue({
+      service: 'com.ludoarena.auth',
+      storage: 'Keychain',
+    });
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  test('HomeScreen displays all 4 cards and supports Computer & Local Multiplayer flows without login', async () => {
+    jest.spyOn(serviceApi, 'getUserProfileRequest').mockResolvedValue({
+      success: true,
+      data: {
+        user: {
+          _id: 'u1',
+          username: 'player1',
+          email: 'p1@example.com',
+          onboardingCompleted: true,
+        },
+      },
+    } as any);
+    jest.spyOn(walletApi, 'fetchLiveStats').mockResolvedValue({
+      onlinePlayers: 12,
+    });
+    jest.spyOn(walletApi, 'fetchWallet').mockResolvedValue({
+      coins: 2500,
+      reservedCoins: 0,
+      gems: 15,
+      version: 2,
+    });
+    jest.spyOn(socialApi, 'fetchFriends').mockResolvedValue({
+      friends: [
+        {
+          userId: 'f1',
+          username: 'friend1',
+          displayName: 'Friend 1',
+          playerId: 'P1',
+          avatar: 'default',
+          level: 2,
+          rating: 1100,
+          friendshipId: 'fr1',
+          presence: 'online',
+        },
+        {
+          userId: 'f2',
+          username: 'friend2',
+          displayName: 'Friend 2',
+          playerId: 'P2',
+          avatar: 'default',
+          level: 1,
+          rating: 1000,
+          friendshipId: 'fr2',
+          presence: 'offline',
+        },
+      ],
+      requests: { incoming: [], outgoing: [] },
+      privacy: { showOnlineStatus: true },
+    });
+
+    let renderer!: ReactTestRenderer.ReactTestRenderer;
+    await ReactTestRenderer.act(async () => {
+      renderer = ReactTestRenderer.create(<App />);
+    });
+    await flushMicrotasks();
+
+    await ReactTestRenderer.act(async () => {
+      jest.advanceTimersByTime(SPLASH_DURATION_MS + 500);
+    });
+
+    const home = renderer.root.findByType(HomeScreen);
+    expect(home).toBeTruthy();
+
+    const cards = renderer.root.findAllByType(GameModeCard);
+    expect(cards).toHaveLength(4);
+    expect(cards.map(c => c.props.title)).toEqual([
+      'COMPUTER',
+      'LOCAL\nMULTIPLAYER',
+      'ONLINE\nMULTIPLAYER',
+      'PLAY WITH\nFRIENDS',
+    ]);
+
+    // Card 1: Computer -> PlayerSelectionScreen -> GameScreen
+    await ReactTestRenderer.act(async () => {
+      cards[0].props.onPress();
+    });
+    const compSelection = renderer.root.findByType(PlayerSelectionScreen);
+    expect(compSelection.props.mode).toBe('computer');
+
+    await ReactTestRenderer.act(async () => {
+      compSelection.props.onStart('computer', 4, 'green');
+    });
+    const compGame = renderer.root.findByType(GameScreen);
+    expect(compGame.props.mode).toBe('computer');
+    expect(compGame.props.players).toBe(4);
+    expect(compGame.props.humanColor).toBe('green');
+
+    // Return home
+    await ReactTestRenderer.act(async () => {
+      compGame.props.onHome();
+    });
+    expect(renderer.root.findByType(HomeScreen)).toBeTruthy();
+
+    // Card 2: Local Multiplayer -> PlayerSelectionScreen -> GameScreen
+    const cardsAfterHome = renderer.root.findAllByType(GameModeCard);
+    await ReactTestRenderer.act(async () => {
+      cardsAfterHome[1].props.onPress();
+    });
+    const localSelection = renderer.root.findByType(PlayerSelectionScreen);
+    expect(localSelection.props.mode).toBe('local');
+
+    await ReactTestRenderer.act(async () => {
+      localSelection.props.onStart('local', 2, 'red');
+    });
+    const localGame = renderer.root.findByType(GameScreen);
+    expect(localGame.props.mode).toBe('local');
+    expect(localGame.props.players).toBe(2);
+
+    await ReactTestRenderer.act(async () => {
+      renderer.unmount();
+    });
+  }, 30000);
+
+  test('Online Multiplayer & Play With Friends require login when unauthenticated and resume target after login/register', async () => {
+    jest.spyOn(serviceApi, 'getUserProfileRequest').mockResolvedValue({
+      success: true,
+      data: {
+        user: {
+          _id: 'u1',
+          username: 'player1',
+          email: 'p1@example.com',
+          onboardingCompleted: true,
+        },
+      },
+    } as any);
+    jest.spyOn(walletApi, 'fetchLiveStats').mockResolvedValue({
+      onlinePlayers: 12,
+    });
+    jest.spyOn(walletApi, 'fetchWallet').mockResolvedValue({
+      coins: 2500,
+      reservedCoins: 0,
+      gems: 15,
+      version: 2,
+    });
+    jest.spyOn(socialApi, 'fetchFriends').mockResolvedValue({
+      friends: [
+        {
+          userId: 'f1',
+          username: 'friend1',
+          displayName: 'Friend 1',
+          playerId: 'P1',
+          avatar: 'default',
+          level: 2,
+          rating: 1100,
+          friendshipId: 'fr1',
+          presence: 'online',
+        },
+        {
+          userId: 'f2',
+          username: 'friend2',
+          displayName: 'Friend 2',
+          playerId: 'P2',
+          avatar: 'default',
+          level: 1,
+          rating: 1000,
+          friendshipId: 'fr2',
+          presence: 'offline',
+        },
+      ],
+      requests: { incoming: [], outgoing: [] },
+      privacy: { showOnlineStatus: true },
+    });
+
+    let renderer!: ReactTestRenderer.ReactTestRenderer;
+    await ReactTestRenderer.act(async () => {
+      renderer = ReactTestRenderer.create(<App />);
+    });
+    await flushMicrotasks();
+
+    await ReactTestRenderer.act(async () => {
+      jest.advanceTimersByTime(SPLASH_DURATION_MS + 500);
+    });
+
+    const cards = renderer.root.findAllByType(GameModeCard);
+
+    // Tap Card 3 (Online Multiplayer) while unauthenticated -> shows Login Required popup
+    await ReactTestRenderer.act(async () => {
+      cards[2].props.onPress();
+    });
+    expect(
+      renderer.root.findByProps({ testID: 'login-required-modal' }),
+    ).toBeTruthy();
+    expect(renderer.root.findAllByType(LoginScreen)).toHaveLength(0);
+
+    // Tap Maybe Later -> dismisses popup and keeps user on HomeScreen
+    await ReactTestRenderer.act(async () => {
+      renderer.root
+        .findByProps({ testID: 'login-required-close-btn' })
+        .props.onPress();
+    });
+    expect(renderer.root.findAllByType(LoginScreen)).toHaveLength(0);
+    expect(renderer.root.findByType(HomeScreen)).toBeTruthy();
+
+    // Tap Card 3 again -> Login Now -> opens LoginScreen
+    await ReactTestRenderer.act(async () => {
+      renderer.root.findAllByType(GameModeCard)[2].props.onPress();
+    });
+    await ReactTestRenderer.act(async () => {
+      renderer.root
+        .findByProps({ testID: 'login-required-confirm-btn' })
+        .props.onPress();
+    });
+    const login = renderer.root.findByType(LoginScreen);
+    expect(login).toBeTruthy();
+
+    // RegisterScreen is accessible from LoginScreen
+    await ReactTestRenderer.act(async () => {
+      login.props.onRegisterPress();
+    });
+    const register = renderer.root.findByType(RegisterScreen);
+    expect(register).toBeTruthy();
+
+    // Successful registration continues to OnlineLobbyScreen (quickMatch)
+    await ReactTestRenderer.act(async () => {
+      await register.props.onRegisterSuccess('tok_123', {
+        _id: 'u1',
+        username: 'player1',
+        email: 'p1@example.com',
+        onboardingCompleted: true,
+      });
+    });
+    await flushMicrotasks();
+
+    const lobby = renderer.root.findByType(OnlineLobbyScreen);
+    expect(lobby.props.initialMode).toBe('quickMatch');
+
+    // Back from lobby returns to HomeScreen with full background & no stale overlays
+    await ReactTestRenderer.act(async () => {
+      lobby.props.onBack();
+    });
+    expect(renderer.root.findByType(HomeScreen)).toBeTruthy();
+    expect(renderer.root.findAllByType(LoginScreen)).toHaveLength(0);
+    expect(renderer.root.findAllByType(OnlineLobbyScreen)).toHaveLength(0);
+    const homeImages = renderer.root
+      .findByType(HomeScreen)
+      .findAllByType(require('react-native').Image);
+    expect(homeImages.some(img => img.props.resizeMode === 'cover')).toBe(true);
+
+    // Card 4 (Play With Friends) when authenticated -> OnlineLobbyScreen (privateRoom)
+    const cardsAuthed = renderer.root.findAllByType(GameModeCard);
+    await ReactTestRenderer.act(async () => {
+      cardsAuthed[3].props.onPress();
+    });
+    const privateLobby = renderer.root.findByType(OnlineLobbyScreen);
+    expect(privateLobby.props.initialMode).toBe('privateRoom');
+
+    await ReactTestRenderer.act(async () => {
+      renderer.unmount();
+    });
+  }, 30000);
+
+  test('Authenticated startup restores session and opens Online Multiplayer directly', async () => {
+    (Keychain.getGenericPassword as jest.Mock).mockResolvedValue({
+      username: 'auth',
+      password: 'saved_jwt_token',
+    });
+    jest.spyOn(serviceApi, 'getUserProfileRequest').mockResolvedValue({
+      success: true,
+      data: {
+        user: {
+          _id: 'u_saved',
+          username: 'savedUser',
+          email: 'saved@example.com',
+          onboardingCompleted: true,
+        },
+      },
+    } as any);
+
+    jest.spyOn(serviceApi, 'getUserProfileRequest').mockResolvedValue({
+      success: true,
+      data: {
+        user: {
+          _id: 'u1',
+          username: 'player1',
+          email: 'p1@example.com',
+          onboardingCompleted: true,
+        },
+      },
+    } as any);
+    jest.spyOn(walletApi, 'fetchLiveStats').mockResolvedValue({
+      onlinePlayers: 12,
+    });
+    jest.spyOn(walletApi, 'fetchWallet').mockResolvedValue({
+      coins: 2500,
+      reservedCoins: 0,
+      gems: 15,
+      version: 2,
+    });
+    jest.spyOn(socialApi, 'fetchFriends').mockResolvedValue({
+      friends: [
+        {
+          userId: 'f1',
+          username: 'friend1',
+          displayName: 'Friend 1',
+          playerId: 'P1',
+          avatar: 'default',
+          level: 2,
+          rating: 1100,
+          friendshipId: 'fr1',
+          presence: 'online',
+        },
+        {
+          userId: 'f2',
+          username: 'friend2',
+          displayName: 'Friend 2',
+          playerId: 'P2',
+          avatar: 'default',
+          level: 1,
+          rating: 1000,
+          friendshipId: 'fr2',
+          presence: 'offline',
+        },
+      ],
+      requests: { incoming: [], outgoing: [] },
+      privacy: { showOnlineStatus: true },
+    });
+
+    let renderer!: ReactTestRenderer.ReactTestRenderer;
+    await ReactTestRenderer.act(async () => {
+      renderer = ReactTestRenderer.create(<App />);
+    });
+    await flushMicrotasks();
+
+    await ReactTestRenderer.act(async () => {
+      jest.advanceTimersByTime(SPLASH_DURATION_MS + 500);
+    });
+
+    const cards = renderer.root.findAllByType(GameModeCard);
+    await ReactTestRenderer.act(async () => {
+      cards[2].props.onPress();
+    });
+
+    const lobby = renderer.root.findByType(OnlineLobbyScreen);
+    expect(lobby.props.initialMode).toBe('quickMatch');
+
+    // Return to HomeScreen and verify dynamic card subtitles & real wallet/friends data
+    await ReactTestRenderer.act(async () => {
+      lobby.props.onBack();
+    });
+    await flushMicrotasks();
+
+    const cardsOnHome = renderer.root.findAllByType(GameModeCard);
+    expect(cardsOnHome.map(c => c.props.subtitle)).toEqual([
+      'Play vs AI',
+      'Pass & Play',
+      '12 Online',
+      '1 Friends Online',
+    ]);
+
+    await ReactTestRenderer.act(async () => {
+      renderer.unmount();
+    });
+  }, 30000);
+
+  test('HomeScreen fills full height across small, tall, and large device dimensions', async () => {
+    const RN = require('react-native');
+    const sizes: Array<[number, number]> = [
+      [320, 568],
+      [412, 915],
+      [800, 1280],
+    ];
+
+    for (const [width, height] of sizes) {
+      jest.spyOn(RN, 'useWindowDimensions').mockReturnValue({
+        width,
+        height,
+        scale: 2,
+        fontScale: 1,
+      });
+
+      jest.spyOn(serviceApi, 'getUserProfileRequest').mockResolvedValue({
+      success: true,
+      data: {
+        user: {
+          _id: 'u1',
+          username: 'player1',
+          email: 'p1@example.com',
+          onboardingCompleted: true,
+        },
+      },
+    } as any);
+    jest.spyOn(walletApi, 'fetchLiveStats').mockResolvedValue({
+      onlinePlayers: 12,
+    });
+    jest.spyOn(walletApi, 'fetchWallet').mockResolvedValue({
+      coins: 2500,
+      reservedCoins: 0,
+      gems: 15,
+      version: 2,
+    });
+    jest.spyOn(socialApi, 'fetchFriends').mockResolvedValue({
+      friends: [
+        {
+          userId: 'f1',
+          username: 'friend1',
+          displayName: 'Friend 1',
+          playerId: 'P1',
+          avatar: 'default',
+          level: 2,
+          rating: 1100,
+          friendshipId: 'fr1',
+          presence: 'online',
+        },
+        {
+          userId: 'f2',
+          username: 'friend2',
+          displayName: 'Friend 2',
+          playerId: 'P2',
+          avatar: 'default',
+          level: 1,
+          rating: 1000,
+          friendshipId: 'fr2',
+          presence: 'offline',
+        },
+      ],
+      requests: { incoming: [], outgoing: [] },
+      privacy: { showOnlineStatus: true },
+    });
+
+    let renderer!: ReactTestRenderer.ReactTestRenderer;
+      await ReactTestRenderer.act(async () => {
+        renderer = ReactTestRenderer.create(
+          <HomeScreen user={null} onLogout={jest.fn()} />,
+        );
+      });
+
+      const cards = renderer.root.findAllByType(GameModeCard);
+      expect(cards).toHaveLength(4);
+
+      const availH = height - 24 - 16;
+      const rootViews = renderer.root.findAllByType(RN.View);
+      const stage = rootViews.find(
+        v =>
+          v.props?.style &&
+          typeof v.props.style === 'object' &&
+          v.props.style.position === 'absolute' &&
+          v.props.style.top === 24 &&
+          v.props.style.height === availH,
+      );
+      expect(stage).toBeTruthy();
+
+      await ReactTestRenderer.act(async () => {
+        renderer.unmount();
+      });
+    }
+  }, 30000);
+});

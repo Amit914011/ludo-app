@@ -7,26 +7,22 @@ import {
   StatusBar,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
 } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
-import EntryScreen from './src/screens/EntryScreen';
-import HomeScreen from './src/screens/HomeScreen';
+import ForgotPasswordScreen from './src/screens/ForgotPasswordScreen';
+import HomeScreen, { type HomePendingTarget } from './src/screens/HomeScreen';
 import LoginScreen from './src/screens/LoginScreen';
 import OnboardingScreen from './src/screens/OnboardingScreen';
 import RegisterScreen from './src/screens/RegisterScreen';
-
-import {
-  getPreferredEntryMode,
-  savePreferredEntryMode,
-  type EntryMode,
-} from './src/services/entryModeStorage';
+import SplashScreen from './src/screens/SplashScreen';
+import { ToastProvider } from './src/components/ArenaToast';
 
 import {
   getUserProfileRequest,
   logoutUserRequest,
+  refreshSessionRequest,
   type AuthUser,
 } from './src/services/serviceApi';
 
@@ -34,12 +30,13 @@ import { ApiRequestError } from './src/services/api';
 
 import {
   clearSavedAuthToken,
-  getSavedAuthToken,
-  saveAuthToken,
+  getSavedAuthSession,
+  saveAuthSession,
 } from './src/services/authStorage';
 import { realtimeClient } from './src/services/realtimeClient';
+import { fetchWallet } from './src/services/walletApi';
 
-type AppScreen = 'entry' | 'login' | 'register' | 'onboarding' | 'home';
+type AppScreen = 'login' | 'register' | 'forgotPassword' | 'onboarding' | 'home';
 
 function isAuthUser(value: unknown): value is AuthUser {
   if (!value || typeof value !== 'object') {
@@ -70,245 +67,442 @@ function normalizeAuthUser(value: unknown): AuthUser | null {
 }
 
 export default function App() {
+  const [showSplash, setShowSplash] = useState(true);
   const [currentScreen, setCurrentScreen] =
-    useState<AppScreen>('entry');
+    useState<AppScreen>('home');
 
-  const [entryMode, setEntryMode] = useState<EntryMode | null>(null);
-  const [preferredMode, setPreferredMode] = useState<EntryMode | null>(null);
+  const [pendingHomeTarget, setPendingHomeTarget] =
+    useState<HomePendingTarget | null>(null);
 
   const [accessToken, setAccessToken] =
     useState<string | null>(null);
 
   const [user, setUser] = useState<AuthUser | null>(null);
 
-  const [isInitializing, setIsInitializing] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+
+  const [isRestoringSession, setIsRestoringSession] = useState(true);
 
   const [sessionError, setSessionError] =
     useState<string | null>(null);
 
-  const [requiresSessionRetry, setRequiresSessionRetry] =
-    useState(false);
-
-  useEffect(() => {
-    let active = true;
-    void getPreferredEntryMode().then(saved => {
-      if (active && saved) {
-        setPreferredMode(saved);
-      }
-    });
-    return () => {
-      active = false;
-    };
+  const handleSplashFinish = useCallback(() => {
+    setShowSplash(false);
   }, []);
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener(
       'hardwareBackPress',
       () => {
-        if (isLoggingOut || isInitializing) {
+        if (showSplash || isLoggingOut) {
           return true;
         }
-        if (currentScreen === 'login' || currentScreen === 'register') {
+        if (
+          currentScreen === 'login' ||
+          currentScreen === 'register' ||
+          currentScreen === 'forgotPassword' ||
+          currentScreen === 'onboarding'
+        ) {
           setSessionError(null);
-          setCurrentScreen('entry');
+          if (currentScreen === 'forgotPassword' || currentScreen === 'register') {
+            setCurrentScreen('login');
+            return true;
+          }
+          setPendingHomeTarget(null);
+          setCurrentScreen('home');
           return true;
         }
         return false;
       },
     );
     return () => subscription.remove();
-  }, [currentScreen, isLoggingOut, isInitializing]);
+  }, [currentScreen, isLoggingOut, showSplash]);
 
   const onlineCheckLock = useRef(false);
+  const authSessionEpochRef = useRef(0);
+  const refreshInFlightRef = useRef(false);
+  const refreshTokenRef = useRef<string | null>(null);
+  const refreshPromiseRef = useRef<Promise<string | 'network_error' | null> | null>(
+    null,
+  );
 
-  const initializeSession = useCallback(async () => {
+  const extractProfileUser = useCallback((response: unknown): AuthUser | null => {
+    const payload = response as {
+      data?: { user?: AuthUser } | AuthUser;
+      user?: AuthUser;
+    };
+    const profileData = payload?.data;
+    const profile =
+      profileData &&
+      typeof profileData === 'object' &&
+      'user' in profileData
+        ? profileData.user
+        : profileData;
+    return normalizeAuthUser(profile ?? payload?.user);
+  }, []);
+
+  const attemptTokenRefresh = useCallback(async (): Promise<
+    string | 'network_error' | null
+  > => {
+    if (refreshPromiseRef.current) {
+      return refreshPromiseRef.current;
+    }
+    const epoch = authSessionEpochRef.current;
+    const run = (async (): Promise<string | 'network_error' | null> => {
+      try {
+        const stored =
+          refreshTokenRef.current ?? (await getSavedAuthSession())?.refreshToken;
+        if (!stored || authSessionEpochRef.current !== epoch) {
+          return null;
+        }
+        const res = await refreshSessionRequest(stored);
+        if (authSessionEpochRef.current !== epoch) {
+          return null;
+        }
+        const nextToken = res?.data?.accessToken;
+        const nextUser = normalizeAuthUser(res?.data?.user);
+        const nextRefresh = res?.data?.refreshToken ?? stored;
+        if (!nextToken || !nextUser) {
+          return null;
+        }
+        refreshTokenRef.current = nextRefresh;
+        await saveAuthSession({
+          token: nextToken,
+          refreshToken: nextRefresh,
+          user: nextUser,
+        });
+        if (authSessionEpochRef.current !== epoch) {
+          return null;
+        }
+        setAccessToken(nextToken);
+        setUser(nextUser);
+        return nextToken;
+      } catch (err) {
+        if (
+          err instanceof ApiRequestError &&
+          (err.statusCode === 401 || err.statusCode === 403 || err.statusCode === 400)
+        ) {
+          return null;
+        }
+        return 'network_error';
+      } finally {
+        refreshPromiseRef.current = null;
+      }
+    })();
+    refreshPromiseRef.current = run;
+    return run;
+  }, []);
+
+  const refreshAuthenticatedUser = useCallback(
+    async (tokenOverride?: string) => {
+      const token = tokenOverride ?? accessToken;
+      if (!token || refreshInFlightRef.current) {
+        return;
+      }
+
+      const epoch = authSessionEpochRef.current;
+      refreshInFlightRef.current = true;
+
+      try {
+        const [profileRes, walletRes] = await Promise.allSettled([
+          getUserProfileRequest(token),
+          fetchWallet(token),
+        ]);
+
+        if (authSessionEpochRef.current !== epoch) {
+          return;
+        }
+
+        if (
+          profileRes.status === 'rejected' &&
+          profileRes.reason instanceof ApiRequestError &&
+          (profileRes.reason.statusCode === 401 ||
+            profileRes.reason.statusCode === 403)
+        ) {
+          const refreshed = await attemptTokenRefresh();
+          if (refreshed === 'network_error' || typeof refreshed === 'string') {
+            return;
+          }
+          await clearSavedAuthToken().catch(() => {});
+          refreshTokenRef.current = null;
+          if (authSessionEpochRef.current === epoch) {
+            setAccessToken(null);
+            setUser(null);
+            setPendingHomeTarget(null);
+            setCurrentScreen('home');
+          }
+          return;
+        }
+
+        const freshProfile =
+          profileRes.status === 'fulfilled'
+            ? extractProfileUser(profileRes.value)
+            : null;
+        const freshWallet =
+          walletRes.status === 'fulfilled' ? walletRes.value : null;
+
+        if (!freshProfile && !freshWallet) {
+          return;
+        }
+
+        setUser(prev => {
+          const base = freshProfile ?? prev;
+          if (!base) return prev;
+          const baseWithWallet = base as AuthUser & {
+            wallet?: { coins?: number; gems?: number; reservedCoins?: number };
+          };
+          const updated = {
+            ...baseWithWallet,
+            ...(freshWallet
+              ? {
+                  wallet: {
+                    ...(baseWithWallet.wallet ?? {}),
+                    coins: freshWallet.coins,
+                    gems: freshWallet.gems,
+                    reservedCoins: freshWallet.reservedCoins,
+                  },
+                }
+              : {}),
+          } as AuthUser;
+          void saveAuthSession({
+            token,
+            refreshToken: refreshTokenRef.current,
+            user: updated,
+          }).catch(() => {});
+          return updated;
+        });
+      } finally {
+        refreshInFlightRef.current = false;
+      }
+    },
+    [accessToken, attemptTokenRefresh, extractProfileUser],
+  );
+
+  // Restore any saved online session silently on startup without blocking HomeScreen
+  const restoreSavedSession = useCallback(async () => {
     if (onlineCheckLock.current) {
       return;
     }
     onlineCheckLock.current = true;
-    setIsInitializing(true);
-    setSessionError(null);
-    setRequiresSessionRetry(false);
+    const epoch = authSessionEpochRef.current;
 
     try {
-      const savedToken = await getSavedAuthToken();
+      const savedSession = await getSavedAuthSession();
 
-      if (!savedToken) {
-        setAccessToken(null);
-        setUser(null);
-        setCurrentScreen('login');
+      if (!savedSession?.token || authSessionEpochRef.current !== epoch) {
         return;
       }
 
-      const response = await getUserProfileRequest(savedToken);
+      refreshTokenRef.current = savedSession.refreshToken ?? null;
+      const cachedUser = normalizeAuthUser(savedSession.user);
+      if (cachedUser) {
+        setAccessToken(savedSession.token);
+        setUser(cachedUser);
+        if (cachedUser.onboardingCompleted === false) {
+          setCurrentScreen('onboarding');
+        }
+      }
 
-      const payload = response as unknown as {
-        data?: { user?: AuthUser } | AuthUser;
-        user?: AuthUser;
-      };
+      let activeTok = savedSession.token;
+      let [profileRes, walletRes] = await Promise.allSettled([
+        getUserProfileRequest(activeTok),
+        fetchWallet(activeTok),
+      ]);
 
-      const profileData = payload?.data;
+      if (authSessionEpochRef.current !== epoch) {
+        return;
+      }
 
-      const profile =
-        profileData &&
-        typeof profileData === 'object' &&
-        'user' in profileData
-          ? profileData.user
-          : profileData;
+      if (
+        profileRes.status === 'rejected' &&
+        profileRes.reason instanceof ApiRequestError &&
+        (profileRes.reason.statusCode === 401 ||
+          profileRes.reason.statusCode === 403)
+      ) {
+        const refreshed = await attemptTokenRefresh();
+        if (refreshed === 'network_error') {
+          return;
+        }
+        if (!refreshed) {
+          await clearSavedAuthToken().catch(() => {});
+          refreshTokenRef.current = null;
+          if (authSessionEpochRef.current === epoch) {
+            setAccessToken(null);
+            setUser(null);
+          }
+          return;
+        }
+        activeTok = refreshed;
+        [profileRes, walletRes] = await Promise.allSettled([
+          getUserProfileRequest(activeTok),
+          fetchWallet(activeTok),
+        ]);
+      }
 
-      const authenticatedUser = normalizeAuthUser(
-        profile ?? payload?.user,
-      );
+      if (authSessionEpochRef.current !== epoch) {
+        return;
+      }
+
+      if (profileRes.status === 'rejected') {
+        if (
+          profileRes.reason instanceof ApiRequestError &&
+          (profileRes.reason.statusCode === 401 ||
+            profileRes.reason.statusCode === 403)
+        ) {
+          await clearSavedAuthToken().catch(() => {});
+          refreshTokenRef.current = null;
+          if (authSessionEpochRef.current === epoch) {
+            setAccessToken(null);
+            setUser(null);
+          }
+        }
+        return;
+      }
+
+      const authenticatedUser = extractProfileUser(profileRes.value);
 
       if (!authenticatedUser) {
-        throw new Error(
-          'The server returned an unexpected user profile. Please retry.',
-        );
-      }
-
-      setAccessToken(savedToken);
-      setUser(authenticatedUser);
-      setEntryMode('online');
-      setCurrentScreen(
-        authenticatedUser.onboardingCompleted === false ? 'onboarding' : 'home',
-      );
-    } catch (error) {
-      if (
-        error instanceof ApiRequestError &&
-        (error.statusCode === 401 || error.statusCode === 403)
-      ) {
-        try {
-          await clearSavedAuthToken();
-
-          setAccessToken(null);
-          setUser(null);
-          setEntryMode('online');
-          setCurrentScreen('login');
-        } catch {
-          setSessionError(
-            'Unable to clear the expired session securely. Please retry.',
-          );
-          setRequiresSessionRetry(true);
-        }
-
         return;
       }
 
-      setSessionError(
-        error instanceof Error
-          ? error.message
-          : 'Unable to verify your session. Please try again.',
-      );
+      const freshWallet =
+        walletRes.status === 'fulfilled' ? walletRes.value : null;
+      const mergedUser = freshWallet
+        ? ({
+            ...authenticatedUser,
+            wallet: {
+              ...((authenticatedUser as AuthUser & { wallet?: object }).wallet ??
+                {}),
+              coins: freshWallet.coins,
+              gems: freshWallet.gems,
+              reservedCoins: freshWallet.reservedCoins,
+            },
+          } as AuthUser)
+        : authenticatedUser;
 
-      setRequiresSessionRetry(false);
+      await saveAuthSession({
+        token: activeTok,
+        refreshToken: refreshTokenRef.current,
+        user: mergedUser,
+      }).catch(() => {});
+      setAccessToken(activeTok);
+      setUser(mergedUser);
+      if (mergedUser.onboardingCompleted === false) {
+        setCurrentScreen('onboarding');
+      }
     } finally {
       onlineCheckLock.current = false;
-      setIsInitializing(false);
+      setIsRestoringSession(false);
     }
-  }, []);
+  }, [attemptTokenRefresh, extractProfileUser]);
+
+  useEffect(() => {
+    void restoreSavedSession();
+  }, [restoreSavedSession]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', nextState => {
       if (
         nextState === 'active' &&
-        entryMode === 'online' &&
         accessToken !== null &&
         (currentScreen === 'home' || currentScreen === 'onboarding')
       ) {
-        void getUserProfileRequest(accessToken).catch(async error => {
-          if (
-            error instanceof ApiRequestError &&
-            (error.statusCode === 401 || error.statusCode === 403)
-          ) {
-            await clearSavedAuthToken().catch(() => {});
-            setAccessToken(null);
-            setUser(null);
-            setCurrentScreen('login');
-          }
-        });
+        void refreshAuthenticatedUser();
       }
     });
 
     return () => subscription.remove();
-  }, [accessToken, currentScreen, entryMode]);
+  }, [accessToken, currentScreen, refreshAuthenticatedUser]);
 
   useEffect(() => {
     realtimeClient.setCallbacks({
       onAuthError: () => {
-        if (entryMode !== 'online') return;
-        void clearSavedAuthToken().catch(() => {});
-        setAccessToken(null);
-        setUser(null);
-        setSessionError('Session expired. Please log in again.');
-        setCurrentScreen('login');
+        void (async () => {
+          const refreshed = await attemptTokenRefresh();
+          if (refreshed === 'network_error' || typeof refreshed === 'string') {
+            return;
+          }
+          authSessionEpochRef.current += 1;
+          refreshTokenRef.current = null;
+          void clearSavedAuthToken().catch(() => {});
+          setAccessToken(null);
+          setUser(null);
+          setPendingHomeTarget(null);
+          setSessionError('Session expired. Please log in again.');
+          setCurrentScreen('login');
+        })();
       },
     });
 
     if (
-      entryMode === 'online' &&
       accessToken !== null &&
       (currentScreen === 'home' || currentScreen === 'onboarding')
     ) {
       realtimeClient.connect(accessToken);
-    } else {
-      realtimeClient.disconnect();
+      const offConn = realtimeClient.onConnectionStateChange?.(state => {
+        if (state === 'connected') {
+          void refreshAuthenticatedUser();
+        }
+      });
+      const offFinish = realtimeClient.onMatchFinished?.(() => {
+        void refreshAuthenticatedUser();
+      });
+      return () => {
+        offConn?.();
+        offFinish?.();
+      };
     }
-  }, [accessToken, currentScreen, entryMode]);
+
+    realtimeClient.disconnect();
+    return undefined;
+  }, [accessToken, attemptTokenRefresh, currentScreen, refreshAuthenticatedUser]);
 
   useEffect(() => () => realtimeClient.disconnect(), []);
 
-  const handleSelectOffline = () => {
-    onlineCheckLock.current = false;
-    realtimeClient.disconnect();
-    setSessionError(null);
-    setRequiresSessionRetry(false);
-    setIsInitializing(false);
-    setEntryMode('offline');
-    setPreferredMode('offline');
-    void savePreferredEntryMode('offline');
-    setCurrentScreen('home');
-  };
+  const handleRequireAuth = useCallback(
+    (target?: HomePendingTarget) => {
+      if (isRestoringSession) {
+        return;
+      }
+      setSessionError(null);
+      setPendingHomeTarget(target ?? null);
+      setCurrentScreen('login');
+    },
+    [isRestoringSession],
+  );
 
-  const handleSelectOnline = () => {
-    if (onlineCheckLock.current) {
-      return;
-    }
-    setPreferredMode('online');
-    void savePreferredEntryMode('online');
-    setEntryMode('online');
-    void initializeSession();
-  };
-
-  const handleSwitchMode = () => {
-    setSessionError(null);
-    setRequiresSessionRetry(false);
-    setCurrentScreen('entry');
-  };
+  const handleConsumePendingTarget = useCallback(() => {
+    setPendingHomeTarget(null);
+  }, []);
 
   const handleAuthSuccess = async (
     token: string,
     authenticatedUser: AuthUser,
+    refreshToken?: string,
   ) => {
     setSessionError(null);
 
     try {
-      await saveAuthToken(token);
-
       const normalizedUser = normalizeAuthUser(authenticatedUser);
 
       if (!normalizedUser) {
         throw new Error('Invalid authenticated user data.');
       }
 
+      refreshTokenRef.current = refreshToken ?? null;
+      await saveAuthSession({
+        token,
+        refreshToken: refreshToken ?? null,
+        user: normalizedUser,
+      });
+
+      authSessionEpochRef.current += 1;
       setAccessToken(token);
       setUser(normalizedUser);
-      setEntryMode('online');
-      setPreferredMode('online');
-      void savePreferredEntryMode('online');
       setCurrentScreen(
         normalizedUser.onboardingCompleted === false ? 'onboarding' : 'home',
       );
+      void refreshAuthenticatedUser(token);
     } catch (error) {
       setSessionError(
         error instanceof Error
@@ -329,15 +523,16 @@ export default function App() {
     const tokenToLogout = accessToken;
 
     try {
+      authSessionEpochRef.current += 1;
+      refreshTokenRef.current = null;
       realtimeClient.disconnect();
-      // Clear the local session first so the app returns to Login.
+      // Clear the local session first so the user returns to unauthenticated HomeScreen.
       await clearSavedAuthToken();
 
       setAccessToken(null);
       setUser(null);
-      setEntryMode('online');
-      setCurrentScreen('login');
-      setRequiresSessionRetry(false);
+      setPendingHomeTarget(null);
+      setCurrentScreen('home');
 
       // Notify the backend. Local logout remains effective even
       // if this request fails because the network is unavailable.
@@ -362,134 +557,99 @@ export default function App() {
 
   return (
     <SafeAreaProvider style={styles.appRoot}>
-      <StatusBar barStyle="light-content" />
+      <ToastProvider>
+        <StatusBar hidden barStyle="light-content" />
 
-      {isInitializing && currentScreen !== 'entry' ? (
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color="#C6A15B" />
-
-          <Text style={styles.loadingText}>
-            Checking your session...
-          </Text>
-        </View>
-      ) : requiresSessionRetry ? (
-        <View style={styles.loadingContainer}>
-          <Text style={styles.errorTitle}>
-            Unable to verify your session
-          </Text>
-
-          <Text style={styles.errorText}>
-            {sessionError ??
-              'Please check your connection and try again.'}
-          </Text>
-
-          <TouchableOpacity
-            style={styles.retryButton}
-            onPress={() => void initializeSession()}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.retryButtonText}>
-              Retry
+      <>
+        {sessionError !== null && (
+          <View style={styles.inlineError}>
+            <Text style={styles.inlineErrorText}>
+              {sessionError}
             </Text>
-          </TouchableOpacity>
+          </View>
+        )}
 
-          <TouchableOpacity
-            style={styles.backToEntryButton}
-            onPress={handleSwitchMode}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.backToEntryText}>
-              Back to Mode Selection
-            </Text>
-          </TouchableOpacity>
-        </View>
-      ) : (
-        <>
-          {sessionError !== null && currentScreen !== 'entry' && (
-            <View style={styles.inlineError}>
-              <Text style={styles.inlineErrorText}>
-                {sessionError}
-              </Text>
-            </View>
-          )}
+        {currentScreen === 'login' && (
+          <LoginScreen
+            onLoginSuccess={handleAuthSuccess}
+            onRegisterPress={() => {
+              setSessionError(null);
+              setCurrentScreen('register');
+            }}
+            onForgotPasswordPress={() => {
+              setSessionError(null);
+              setCurrentScreen('forgotPassword');
+            }}
+            onGuestPress={() => {
+              setSessionError(null);
+              setPendingHomeTarget(null);
+              setCurrentScreen('home');
+            }}
+          />
+        )}
 
-          {currentScreen === 'entry' && (
-            <EntryScreen
-              preferredMode={preferredMode}
-              isCheckingOnline={isInitializing}
-              onlineError={sessionError}
-              onSelectOffline={handleSelectOffline}
-              onSelectOnline={handleSelectOnline}
-              onRetryOnline={() => void initializeSession()}
-              onClearOnlineError={() => setSessionError(null)}
-            />
-          )}
+        {currentScreen === 'forgotPassword' && (
+          <ForgotPasswordScreen
+            onBack={() => {
+              setSessionError(null);
+              setCurrentScreen('login');
+            }}
+            onResetSuccess={() => {
+              setSessionError(null);
+              setCurrentScreen('login');
+            }}
+          />
+        )}
 
-          {currentScreen === 'login' && (
-            <LoginScreen
-              onLoginSuccess={handleAuthSuccess}
-              onRegisterPress={() => {
-                setSessionError(null);
-                setCurrentScreen('register');
+        {currentScreen === 'register' && (
+          <RegisterScreen
+            onRegisterSuccess={handleAuthSuccess}
+            onLoginPress={() => {
+              setSessionError(null);
+              setCurrentScreen('login');
+            }}
+          />
+        )}
+
+        {currentScreen === 'onboarding' &&
+          accessToken !== null &&
+          user !== null && (
+            <OnboardingScreen
+              user={user}
+              accessToken={accessToken}
+              onComplete={updatedUser => {
+                setUser(updatedUser);
+                setCurrentScreen('home');
               }}
-            />
-          )}
-
-          {currentScreen === 'register' && (
-            <RegisterScreen
-              onRegisterSuccess={handleAuthSuccess}
-              onLoginPress={() => {
-                setSessionError(null);
-                setCurrentScreen('login');
+              onSwitchOffline={() => {
+                setPendingHomeTarget(null);
+                setCurrentScreen('home');
               }}
-            />
-          )}
-
-          {currentScreen === 'onboarding' &&
-            entryMode === 'online' &&
-            accessToken !== null &&
-            user !== null && (
-              <OnboardingScreen
-                user={user}
-                accessToken={accessToken}
-                onComplete={updatedUser => {
-                  setUser(updatedUser);
-                  setCurrentScreen('home');
-                }}
-                onSwitchOffline={handleSelectOffline}
-                onLogout={handleLogout}
-              />
-            )}
-
-          {currentScreen === 'home' && entryMode === 'offline' && (
-            <HomeScreen
-              user={null}
-              entryMode="offline"
               onLogout={handleLogout}
-              onSwitchMode={handleSwitchMode}
             />
           )}
 
-          {currentScreen === 'home' &&
-            entryMode === 'online' &&
-            accessToken !== null &&
-            user !== null && (
-              <HomeScreen
-                user={user}
-                entryMode="online"
-                accessToken={accessToken}
-                onAuthExpired={() => {
-                  void clearSavedAuthToken();
-                  setAccessToken(null);
-                  setUser(null);
-                  setCurrentScreen('login');
-                }}
-                onLogout={handleLogout}
-                onSwitchMode={handleSwitchMode}
-              />
-            )}
-        </>
-      )}
+        {currentScreen === 'home' && (
+          <HomeScreen
+            user={user}
+            entryMode={accessToken && user ? 'online' : 'offline'}
+            accessToken={accessToken}
+            pendingTarget={pendingHomeTarget}
+            onConsumePendingTarget={handleConsumePendingTarget}
+            onRequireAuth={handleRequireAuth}
+            onRefreshUser={refreshAuthenticatedUser}
+            onAuthExpired={() => {
+              authSessionEpochRef.current += 1;
+              void clearSavedAuthToken();
+              setAccessToken(null);
+              setUser(null);
+              setPendingHomeTarget(null);
+              setCurrentScreen('login');
+            }}
+            onLogout={handleLogout}
+          />
+        )}
+      </>
 
       {isLoggingOut && (
         <View style={styles.logoutOverlay}>
@@ -499,6 +659,9 @@ export default function App() {
           </Text>
         </View>
       )}
+
+      {showSplash && <SplashScreen onFinish={handleSplashFinish} />}
+      </ToastProvider>
     </SafeAreaProvider>
   );
 }

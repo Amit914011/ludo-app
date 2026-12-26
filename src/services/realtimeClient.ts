@@ -11,6 +11,16 @@ export type RealtimeErrorPayload = {
   code?: string;
   message?: string;
   actionId?: string;
+  matchId?: string;
+  canRejoin?: boolean;
+  canLeave?: boolean;
+  until?: string;
+};
+
+export type ActiveMatchSnapshot = MatchStartEvent & {
+  canRejoin?: boolean;
+  canLeave?: boolean;
+  startedAt?: number;
 };
 
 export type RoomColor = 'red' | 'green' | 'yellow' | 'blue';
@@ -32,6 +42,7 @@ export type RoomPlayer = {
   username: string;
   displayName: string;
   playerId: string | null;
+  avatar?: string;
   seat: number;
   color: RoomColor;
   ready: boolean;
@@ -65,6 +76,62 @@ export type ChatQuickEvent = {
   messageId: string;
   text: string;
   ts: number;
+};
+
+export type TeamChatReplyRef = {
+  messageId: string;
+  userId: string;
+  displayName: string;
+  text: string;
+};
+
+export type TeamChatMessage = {
+  id: string;
+  matchId: string;
+  team: 'team_a' | 'team_b' | 'match_all';
+  userId: string;
+  displayName: string;
+  avatar?: string;
+  text: string;
+  ts: number;
+  reactions?: Record<string, string[]>;
+  replyTo?: TeamChatReplyRef | null;
+};
+
+export type TeamChatReactionEvent = {
+  matchId: string;
+  team: 'team_a' | 'team_b' | 'match_all';
+  messageId: string;
+  reactions: Record<string, string[]>;
+};
+
+export type TeamChatTypingEvent = {
+  matchId: string;
+  team: 'team_a' | 'team_b' | 'match_all';
+  userId: string;
+  displayName: string;
+  isTyping: boolean;
+};
+
+export type TeamVoicePeerEvent = {
+  matchId: string;
+  team: 'team_a' | 'team_b';
+  userId: string;
+  displayName?: string;
+};
+
+export type TeamVoiceSignalEvent = {
+  matchId: string;
+  team: 'team_a' | 'team_b';
+  fromUserId: string;
+  sdp?: { type: string; sdp: string };
+  candidate?: { candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null };
+};
+
+export type IceServerConfig = {
+  urls: string | string[];
+  username?: string;
+  credential?: string;
 };
 
 export type ChatEmojiEvent = {
@@ -109,6 +176,10 @@ export type MatchPlayerInfo = {
   userId: string;
   displayName: string;
   playerId: string | null;
+  avatar?: string;
+  profileImageUrl?: string | null;
+  level?: number;
+  coins?: number;
   seat: number;
   color: RoomColor;
   connected: boolean;
@@ -135,6 +206,7 @@ export type MatchDiceRolledEvent = {
   value: number;
   legalMoves: number[];
   turnId: string;
+  turnDeadline?: number;
   threeSixesForfeit?: boolean;
   auto?: boolean;
   state: MatchStateSnapshot;
@@ -153,6 +225,7 @@ export type MatchTokenMovedEvent = {
   extraTurn: boolean;
   auto?: boolean;
   turnId: string;
+  turnDeadline?: number;
   state: MatchStateSnapshot;
 };
 
@@ -198,6 +271,62 @@ export type MatchPlayerStatusEvent = {
   status: 'online' | 'reconnecting' | 'autoplay' | 'left';
 };
 
+export type PresenceStatsEvent = {
+  onlinePlayers: number;
+};
+
+export type OnlinePlayerAvailability = 'available' | 'busy' | 'in_match';
+
+export type OnlinePlayerSummary = {
+  userId: string;
+  username: string;
+  displayName: string;
+  playerId: string | null;
+  avatar?: string;
+  profileImageUrl?: string | null;
+  online: boolean;
+  availability: OnlinePlayerAvailability;
+  level?: number;
+  xp?: number;
+  wins?: number;
+  winRate?: number;
+};
+
+export type QuickMatchInviteOpponent = {
+  userId: string;
+  username: string;
+  displayName: string;
+  playerId: string | null;
+  avatar?: string;
+  profileImageUrl?: string | null;
+  status: 'pending' | 'accepted' | 'rejected';
+};
+
+export type QuickMatchInviteSession = {
+  inviteId: string;
+  hostId: string;
+  hostName: string;
+  hostPlayerId: string | null;
+  hostAvatar?: string;
+  hostProfileImageUrl?: string | null;
+  players: 2 | 3 | 4;
+  tier: string;
+  rulesetId: string;
+  state:
+    | 'pending'
+    | 'accepted'
+    | 'rejected'
+    | 'cancelled'
+    | 'expired'
+    | 'disconnected'
+    | 'failed'
+    | 'started';
+  reason: string | null;
+  expiresAt: number | null;
+  matchId?: string;
+  opponents: QuickMatchInviteOpponent[];
+};
+
 export type RealtimeActionResult<T = Record<string, unknown>> =
   | ({ ok: true } & T)
   | { ok: false; code: string; message: string; actionId?: string };
@@ -230,6 +359,9 @@ export class RealtimeClient {
   private readonly queueStatusListeners = new Set<
     (evt: QueueStatusEvent) => void
   >();
+  private readonly presenceStatsListeners = new Set<
+    (evt: PresenceStatsEvent) => void
+  >();
   private readonly roomUpdateListeners = new Set<
     (evt: RoomUpdateEvent) => void
   >();
@@ -238,6 +370,9 @@ export class RealtimeClient {
   >();
   private readonly matchStartListeners = new Set<
     (evt: MatchStartEvent) => void
+  >();
+  private readonly matchActiveListeners = new Set<
+    (evt: ActiveMatchSnapshot) => void
   >();
   private readonly matchDiceRolledListeners = new Set<
     (evt: MatchDiceRolledEvent) => void
@@ -265,6 +400,39 @@ export class RealtimeClient {
   >();
   private readonly roomInviteListeners = new Set<
     (evt: RoomInviteEvent) => void
+  >();
+  private readonly presencePlayersChangedListeners = new Set<
+    (evt: { onlinePlayers: number; ts: number }) => void
+  >();
+  private readonly quickInviteReceivedListeners = new Set<
+    (evt: QuickMatchInviteSession) => void
+  >();
+  private readonly quickInviteUpdatedListeners = new Set<
+    (evt: QuickMatchInviteSession) => void
+  >();
+  private readonly teamChatMessageListeners = new Set<
+    (evt: TeamChatMessage) => void
+  >();
+  private readonly teamChatReactionListeners = new Set<
+    (evt: TeamChatReactionEvent) => void
+  >();
+  private readonly teamChatTypingListeners = new Set<
+    (evt: TeamChatTypingEvent) => void
+  >();
+  private readonly teamVoicePeerJoinedListeners = new Set<
+    (evt: TeamVoicePeerEvent) => void
+  >();
+  private readonly teamVoicePeerLeftListeners = new Set<
+    (evt: TeamVoicePeerEvent) => void
+  >();
+  private readonly teamVoiceOfferListeners = new Set<
+    (evt: TeamVoiceSignalEvent) => void
+  >();
+  private readonly teamVoiceAnswerListeners = new Set<
+    (evt: TeamVoiceSignalEvent) => void
+  >();
+  private readonly teamVoiceIceCandidateListeners = new Set<
+    (evt: TeamVoiceSignalEvent) => void
   >();
   private readonly stateListeners = new Set<
     (state: RealtimeConnectionState) => void
@@ -404,6 +572,46 @@ export class RealtimeClient {
       this.chatQuickListeners.forEach(fn => fn(payload));
     });
 
+    socket.on('teamChat:message', (payload: TeamChatMessage) => {
+      if (this.socket !== socket) return;
+      this.teamChatMessageListeners.forEach(fn => fn(payload));
+    });
+
+    socket.on('teamChat:reactionUpdated', (payload: TeamChatReactionEvent) => {
+      if (this.socket !== socket) return;
+      this.teamChatReactionListeners.forEach(fn => fn(payload));
+    });
+
+    socket.on('teamChat:typing', (payload: TeamChatTypingEvent) => {
+      if (this.socket !== socket) return;
+      this.teamChatTypingListeners.forEach(fn => fn(payload));
+    });
+
+    socket.on('teamVoice:peerJoined', (payload: TeamVoicePeerEvent) => {
+      if (this.socket !== socket) return;
+      this.teamVoicePeerJoinedListeners.forEach(fn => fn(payload));
+    });
+
+    socket.on('teamVoice:peerLeft', (payload: TeamVoicePeerEvent) => {
+      if (this.socket !== socket) return;
+      this.teamVoicePeerLeftListeners.forEach(fn => fn(payload));
+    });
+
+    socket.on('teamVoice:offer', (payload: TeamVoiceSignalEvent) => {
+      if (this.socket !== socket) return;
+      this.teamVoiceOfferListeners.forEach(fn => fn(payload));
+    });
+
+    socket.on('teamVoice:answer', (payload: TeamVoiceSignalEvent) => {
+      if (this.socket !== socket) return;
+      this.teamVoiceAnswerListeners.forEach(fn => fn(payload));
+    });
+
+    socket.on('teamVoice:iceCandidate', (payload: TeamVoiceSignalEvent) => {
+      if (this.socket !== socket) return;
+      this.teamVoiceIceCandidateListeners.forEach(fn => fn(payload));
+    });
+
     socket.on('chat:emoji', (payload: ChatEmojiEvent) => {
       if (this.socket !== socket) return;
       this.chatEmojiListeners.forEach(fn => fn(payload));
@@ -419,9 +627,38 @@ export class RealtimeClient {
       this.roomInviteListeners.forEach(fn => fn(payload));
     });
 
+    socket.on(
+      'presence:playersChanged',
+      (payload: { onlinePlayers: number; ts: number }) => {
+        if (this.socket !== socket) return;
+        this.presencePlayersChangedListeners.forEach(fn => fn(payload));
+      },
+    );
+
+    socket.on(
+      'quickmatch:inviteReceived',
+      (payload: QuickMatchInviteSession) => {
+        if (this.socket !== socket) return;
+        this.quickInviteReceivedListeners.forEach(fn => fn(payload));
+      },
+    );
+
+    socket.on(
+      'quickmatch:inviteUpdated',
+      (payload: QuickMatchInviteSession) => {
+        if (this.socket !== socket) return;
+        this.quickInviteUpdatedListeners.forEach(fn => fn(payload));
+      },
+    );
+
     socket.on('match:start', (payload: MatchStartEvent) => {
       if (this.socket !== socket) return;
       this.matchStartListeners.forEach(fn => fn(payload));
+    });
+
+    socket.on('match:active', (payload: ActiveMatchSnapshot) => {
+      if (this.socket !== socket) return;
+      this.matchActiveListeners.forEach(fn => fn(payload));
     });
 
     socket.on('match:diceRolled', (payload: MatchDiceRolledEvent) => {
@@ -453,6 +690,18 @@ export class RealtimeClient {
       if (this.socket !== socket) return;
       this.matchPlayerStatusListeners.forEach(fn => fn(payload));
     });
+
+    socket.on('presence:stats', (payload: PresenceStatsEvent) => {
+      if (this.socket !== socket) return;
+      this.presenceStatsListeners.forEach(fn => fn(payload));
+    });
+  }
+
+  onPresenceStats(listener: (evt: PresenceStatsEvent) => void): () => void {
+    this.presenceStatsListeners.add(listener);
+    return () => {
+      this.presenceStatsListeners.delete(listener);
+    };
   }
 
   onQueueStatus(listener: (evt: QueueStatusEvent) => void): () => void {
@@ -544,6 +793,7 @@ export class RealtimeClient {
       value: number;
       legalMoves: number[];
       turnId: string;
+      turnDeadline?: number;
       state: MatchStateSnapshot;
     }>('match:roll', {
       matchId: params.matchId,
@@ -562,6 +812,7 @@ export class RealtimeClient {
       matchId: string;
       seq: number;
       turnId: string;
+      turnDeadline?: number;
       state: MatchStateSnapshot;
       ranking: MatchRankingEntry[] | null;
     }>('match:move', {
@@ -632,7 +883,7 @@ export class RealtimeClient {
   }
 
   joinQueue(params: {
-    players: 2 | 4;
+    players: 2 | 3 | 4;
     tier?: string;
     rulesetId?: string;
     preferredColor?: RoomColor;
@@ -744,6 +995,13 @@ export class RealtimeClient {
     };
   }
 
+  onMatchActive(listener: (evt: ActiveMatchSnapshot) => void): () => void {
+    this.matchActiveListeners.add(listener);
+    return () => {
+      this.matchActiveListeners.delete(listener);
+    };
+  }
+
   onChatEmoji(listener: (evt: ChatEmojiEvent) => void): () => void {
     this.chatEmojiListeners.add(listener);
     return () => {
@@ -756,6 +1014,272 @@ export class RealtimeClient {
     return () => {
       this.roomInviteListeners.delete(listener);
     };
+  }
+
+  onPresencePlayersChanged(
+    listener: (evt: { onlinePlayers: number; ts: number }) => void,
+  ): () => void {
+    this.presencePlayersChangedListeners.add(listener);
+    return () => {
+      this.presencePlayersChangedListeners.delete(listener);
+    };
+  }
+
+  onQuickMatchInviteReceived(
+    listener: (evt: QuickMatchInviteSession) => void,
+  ): () => void {
+    this.quickInviteReceivedListeners.add(listener);
+    return () => {
+      this.quickInviteReceivedListeners.delete(listener);
+    };
+  }
+
+  onQuickMatchInviteUpdated(
+    listener: (evt: QuickMatchInviteSession) => void,
+  ): () => void {
+    this.quickInviteUpdatedListeners.add(listener);
+    return () => {
+      this.quickInviteUpdatedListeners.delete(listener);
+    };
+  }
+
+  fetchOnlinePlayers() {
+    return this.emitAction<{ players: OnlinePlayerSummary[] }>(
+      'presence:list',
+      {},
+    );
+  }
+
+  sendQuickMatchInvite(params: {
+    opponentIds: string[];
+    players: 2 | 3 | 4;
+    tier: string;
+    rulesetId: string;
+    preferredColor?: RoomColor;
+    actionId?: string;
+  }) {
+    return this.emitAction<{ invite: QuickMatchInviteSession }>(
+      'quickmatch:invite',
+      {
+        opponentIds: params.opponentIds,
+        players: params.players,
+        tier: params.tier,
+        rulesetId: params.rulesetId,
+        ...(params.preferredColor
+          ? { preferredColor: params.preferredColor }
+          : {}),
+        actionId: params.actionId ?? generateActionId(),
+      },
+    );
+  }
+
+  respondQuickMatchInvite(params: {
+    inviteId: string;
+    accept: boolean;
+    actionId?: string;
+  }) {
+    return this.emitAction<{
+      invite: QuickMatchInviteSession;
+      matchId?: string;
+    }>('quickmatch:respond', {
+      inviteId: params.inviteId,
+      accept: params.accept,
+      actionId: params.actionId ?? generateActionId(),
+    });
+  }
+
+  cancelQuickMatchInvite(params: { inviteId: string; actionId?: string }) {
+    return this.emitAction<{ invite: QuickMatchInviteSession }>(
+      'quickmatch:cancelInvite',
+      {
+        inviteId: params.inviteId,
+        actionId: params.actionId ?? generateActionId(),
+      },
+    );
+  }
+
+  fetchPendingQuickInvite() {
+    return this.emitAction<{ invite: QuickMatchInviteSession | null }>(
+      'quickmatch:pending',
+      {},
+    );
+  }
+
+  onTeamChatMessage(listener: (evt: TeamChatMessage) => void): () => void {
+    this.teamChatMessageListeners.add(listener);
+    return () => {
+      this.teamChatMessageListeners.delete(listener);
+    };
+  }
+
+  onTeamChatReactionUpdated(
+    listener: (evt: TeamChatReactionEvent) => void,
+  ): () => void {
+    this.teamChatReactionListeners.add(listener);
+    return () => {
+      this.teamChatReactionListeners.delete(listener);
+    };
+  }
+
+  onTeamChatTyping(
+    listener: (evt: TeamChatTypingEvent) => void,
+  ): () => void {
+    this.teamChatTypingListeners.add(listener);
+    return () => {
+      this.teamChatTypingListeners.delete(listener);
+    };
+  }
+
+  onTeamVoicePeerJoined(
+    listener: (evt: TeamVoicePeerEvent) => void,
+  ): () => void {
+    this.teamVoicePeerJoinedListeners.add(listener);
+    return () => {
+      this.teamVoicePeerJoinedListeners.delete(listener);
+    };
+  }
+
+  onTeamVoicePeerLeft(
+    listener: (evt: TeamVoicePeerEvent) => void,
+  ): () => void {
+    this.teamVoicePeerLeftListeners.add(listener);
+    return () => {
+      this.teamVoicePeerLeftListeners.delete(listener);
+    };
+  }
+
+  onTeamVoiceOffer(listener: (evt: TeamVoiceSignalEvent) => void): () => void {
+    this.teamVoiceOfferListeners.add(listener);
+    return () => {
+      this.teamVoiceOfferListeners.delete(listener);
+    };
+  }
+
+  onTeamVoiceAnswer(
+    listener: (evt: TeamVoiceSignalEvent) => void,
+  ): () => void {
+    this.teamVoiceAnswerListeners.add(listener);
+    return () => {
+      this.teamVoiceAnswerListeners.delete(listener);
+    };
+  }
+
+  onTeamVoiceIceCandidate(
+    listener: (evt: TeamVoiceSignalEvent) => void,
+  ): () => void {
+    this.teamVoiceIceCandidateListeners.add(listener);
+    return () => {
+      this.teamVoiceIceCandidateListeners.delete(listener);
+    };
+  }
+
+  joinTeamChat(matchId: string) {
+    return this.emitAction<{
+      matchId: string;
+      team: 'team_a' | 'team_b';
+      history: TeamChatMessage[];
+    }>('teamChat:join', {
+      matchId,
+      actionId: generateActionId(),
+    });
+  }
+
+  sendTeamChat(matchId: string, text: string, replyToMessageId?: string) {
+    return this.emitAction<{ message: TeamChatMessage }>('teamChat:send', {
+      matchId,
+      text,
+      ...(replyToMessageId ? { replyToMessageId } : {}),
+      actionId: generateActionId(),
+    });
+  }
+
+  reactTeamChat(matchId: string, messageId: string, emoji: string) {
+    return this.emitAction<{
+      messageId: string;
+      reactions: Record<string, string[]>;
+    }>('teamChat:react', {
+      matchId,
+      messageId,
+      emoji,
+      actionId: generateActionId(),
+    });
+  }
+
+  sendTeamChatTyping(matchId: string, isTyping: boolean) {
+    return this.emitAction<Record<string, never>>('teamChat:typing', {
+      matchId,
+      isTyping,
+      actionId: generateActionId(),
+    });
+  }
+
+  leaveTeamChat(matchId: string) {
+    return this.emitAction<{ matchId: string }>('teamChat:leave', {
+      matchId,
+      actionId: generateActionId(),
+    });
+  }
+
+  joinTeamVoice(matchId: string) {
+    return this.emitAction<{
+      matchId: string;
+      team: 'team_a' | 'team_b';
+      iceServers: IceServerConfig[];
+      peers: string[];
+    }>('teamVoice:join', {
+      matchId,
+      actionId: generateActionId(),
+    });
+  }
+
+  sendTeamVoiceOffer(
+    matchId: string,
+    targetUserId: string,
+    sdp: { type: string; sdp: string },
+  ) {
+    return this.emitAction('teamVoice:offer', {
+      matchId,
+      targetUserId,
+      sdp,
+      actionId: generateActionId(),
+    });
+  }
+
+  sendTeamVoiceAnswer(
+    matchId: string,
+    targetUserId: string,
+    sdp: { type: string; sdp: string },
+  ) {
+    return this.emitAction('teamVoice:answer', {
+      matchId,
+      targetUserId,
+      sdp,
+      actionId: generateActionId(),
+    });
+  }
+
+  sendTeamVoiceIceCandidate(
+    matchId: string,
+    targetUserId: string,
+    candidate: {
+      candidate: string;
+      sdpMid?: string | null;
+      sdpMLineIndex?: number | null;
+    },
+  ) {
+    return this.emitAction('teamVoice:iceCandidate', {
+      matchId,
+      targetUserId,
+      candidate,
+      actionId: generateActionId(),
+    });
+  }
+
+  leaveTeamVoice(matchId: string) {
+    return this.emitAction<{ matchId: string }>('teamVoice:leave', {
+      matchId,
+      actionId: generateActionId(),
+    });
   }
 
   sendQuickChat(params: { matchId: string; messageId: string }) {

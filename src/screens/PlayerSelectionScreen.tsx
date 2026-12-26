@@ -20,8 +20,9 @@ import Svg, {
   Rect,
   Stop,
 } from 'react-native-svg';
+import { FONTS } from '../theme/typography';
 
-const BACKGROUND = require('../assets/backgroundImage.webp');
+const BACKGROUND = require('../assets/background.png');
 const LUDO_IMAGE = require('../assets/ludoUI.png');
 
 type PlayerColor = 'blue' | 'red' | 'green' | 'yellow';
@@ -154,14 +155,15 @@ export default function PlayerSelectionScreen({
   onBack,
   onStart,
 }: Props) {
-  const { width } = useWindowDimensions();
-  const s = width / 1080; // reference design is 1080 wide
+  const { width, height } = useWindowDimensions();
+  const s = Math.min(width, height) / 1080; // scale from shortest edge so landscape stays proportional
 
   const [players, setPlayers] = useState<2 | 4>(4);
   const [color, setColor] = useState<PlayerColor>('green');
 
   const titleStyle = {
     color: GOLD,
+    fontFamily: FONTS.display,
     fontSize: 74 * s,
     fontWeight: '900' as const,
     textAlign: 'center' as const,
@@ -176,11 +178,26 @@ export default function PlayerSelectionScreen({
       <StatusBar hidden />
 
       {/* dimmed background */}
-      <Image
-        source={BACKGROUND}
-        resizeMode="cover"
-        style={StyleSheet.absoluteFill}
-      />
+      <View
+        pointerEvents="none"
+        style={[
+          StyleSheet.absoluteFill,
+          {
+            overflow: 'hidden',
+            alignItems: 'center',
+            justifyContent: 'center',
+          },
+        ]}
+      >
+        <Image
+          source={BACKGROUND}
+          resizeMode="cover"
+          style={{
+            width: Math.max(width, height * (756 / 1344)),
+            height: Math.max(height, width * (1344 / 756)),
+          }}
+        />
+      </View>
       <View
         pointerEvents="none"
         style={[
@@ -224,6 +241,7 @@ export default function PlayerSelectionScreen({
             <Text
               style={{
                 color: '#FFFFFF',
+                fontFamily: FONTS.display,
                 fontSize: 34 * s,
                 fontWeight: '900',
                 letterSpacing: 1,
@@ -351,6 +369,7 @@ export default function PlayerSelectionScreen({
                         flex: 1,
                         marginLeft: 36 * s,
                         color: '#FFFFFF',
+                        fontFamily: FONTS.display,
                         fontSize: 72 * s,
                         fontWeight: '900',
                         textShadowColor: '#021743',
@@ -393,6 +412,7 @@ export default function PlayerSelectionScreen({
             <Text
               style={{
                 color: '#FFFFFF',
+                fontFamily: FONTS.display,
                 fontSize: 62 * s,
                 fontWeight: '900',
                 fontStyle: 'italic',
@@ -413,24 +433,25 @@ export default function PlayerSelectionScreen({
         <TouchableOpacity
           activeOpacity={0.85}
           onPress={onBack}
+          hitSlop={8}
           accessibilityRole="button"
           accessibilityLabel="Go back"
           style={{
             position: 'absolute',
-            left: 24 * s,
-            bottom: 24 * s,
-            width: 130 * s,
-            height: 120 * s,
-            borderRadius: 34 * s,
-            borderWidth: 6 * s,
+            left: 22 * s,
+            bottom: 22 * s,
+            width: 112 * s,
+            height: 112 * s,
+            borderRadius: 56 * s,
+            borderWidth: Math.max(2, 4.5 * s),
             borderColor: GOLD,
             backgroundColor: '#0A47A0',
             alignItems: 'center',
             justifyContent: 'center',
-            elevation: 10,
+            elevation: 8,
           }}
         >
-          <BackIcon size={74 * s} />
+          <BackIcon size={58 * s} />
         </TouchableOpacity>
       </SafeAreaView>
     </View>
@@ -441,6 +462,7 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: '#061638',
+    overflow: 'hidden',
   },
   safe: {
     flex: 1,

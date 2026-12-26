@@ -85,7 +85,7 @@ export default function HomeRewards({
         <Text style={{ fontSize: 30 * s }}>👑</Text>
 
         <Text style={txt(26, '#FFF')}>
-          © LUDO <Text style={{ color: GOLD }}>ARENA</Text>
+          © LUDO <Text style={{ color: GOLD }}>DICE</Text>
           <Text style={txt(20, '#CFE2FF')}> v1.0.0</Text>
         </Text>
       </View>

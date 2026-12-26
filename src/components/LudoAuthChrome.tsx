@@ -17,8 +17,9 @@ import Svg, {
   Rect,
   Stop,
 } from 'react-native-svg';
+import { FONTS } from '../theme/typography';
 
-const BACKGROUND = require('../assets/backgroundImage.webp');
+const BACKGROUND = require('../assets/background.png');
 const LUDO_IMAGE = require('../assets/ludoUI.png');
 
 export const LUDO_GOLD = '#FFC21A';
@@ -33,12 +34,18 @@ const LETTERS: { letter: string; color: string }[] = [
 ];
 
 export function LudoAuthBackground() {
+  const { width, height } = useWindowDimensions();
+  const bgW = Math.max(width, height * (756 / 1344));
+  const bgH = Math.max(height, width * (1344 / 756));
   return (
-    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+    <View
+      pointerEvents="none"
+      style={[StyleSheet.absoluteFill, styles.bgContainer]}
+    >
       <Image
         source={BACKGROUND}
         resizeMode="cover"
-        style={StyleSheet.absoluteFill}
+        style={{ width: bgW, height: bgH }}
       />
       <View style={styles.bgTint} />
       <Svg
@@ -116,7 +123,7 @@ export function LudoAuthHeader({
         source={LUDO_IMAGE}
         resizeMode="contain"
         style={{ width: logoSize, height: logoSize * 0.78 }}
-        accessibilityLabel="Ludo Arena logo"
+        accessibilityLabel="Ludo Dice logo"
       />
 
       <View style={styles.letterRow}>
@@ -146,7 +153,7 @@ export function LudoAuthHeader({
       </View>
 
       <View style={styles.arenaPill}>
-        <Text style={styles.arenaText}>ARENA</Text>
+        <Text style={styles.arenaText}>DICE</Text>
       </View>
 
       <Text style={styles.tagline}>{tagline}</Text>
@@ -232,6 +239,11 @@ export function MiniTokenDots() {
 }
 
 const styles = StyleSheet.create({
+  bgContainer: {
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   bgTint: {
     ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(2, 10, 34, 0.82)',
@@ -257,7 +269,7 @@ const styles = StyleSheet.create({
     elevation: 6,
   },
   letterText: {
-    fontWeight: '900',
+    fontFamily: FONTS.display,
     includeFontPadding: false,
   },
   arenaPill: {
@@ -272,14 +284,13 @@ const styles = StyleSheet.create({
   arenaText: {
     color: LUDO_GOLD,
     fontSize: 12,
-    fontWeight: '900',
-    fontStyle: 'italic',
+    fontFamily: FONTS.arena,
     letterSpacing: 3,
   },
   tagline: {
     color: '#CFE2FF',
     fontSize: 10,
-    fontWeight: '700',
+    fontFamily: FONTS.semibold,
     letterSpacing: 1.8,
     textAlign: 'center',
     marginTop: 7,

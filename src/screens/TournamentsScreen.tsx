@@ -2,12 +2,14 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  BackHandler,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import ArcadeBackButton from '../components/ArcadeBackButton';
 import {
   fetchTournamentDetail,
   fetchTournaments,
@@ -59,6 +61,18 @@ export default function TournamentsScreen({
   useEffect(() => {
     void loadList();
   }, [loadList]);
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (selected) {
+        setSelected(null);
+        return true;
+      }
+      onBack();
+      return true;
+    });
+    return () => sub.remove();
+  }, [onBack, selected]);
 
   const openDetail = async (t: TournamentItem) => {
     setBusy(true);
@@ -157,13 +171,7 @@ export default function TournamentsScreen({
     return (
       <View style={styles.root}>
         <View style={styles.header}>
-          <TouchableOpacity
-            accessibilityLabel="Back to tournaments list"
-            style={styles.backBtn}
-            onPress={() => setSelected(null)}
-          >
-            <Text style={styles.backText}>BACK</Text>
-          </TouchableOpacity>
+          <View style={styles.headerSpacer} />
           <Text style={styles.title} numberOfLines={1}>
             {selected.title}
           </Text>
@@ -303,6 +311,11 @@ export default function TournamentsScreen({
             </View>
           )}
         </ScrollView>
+
+        <ArcadeBackButton
+          testID="tournament-detail-back-btn"
+          onPress={() => setSelected(null)}
+        />
       </View>
     );
   }
@@ -310,13 +323,7 @@ export default function TournamentsScreen({
   return (
     <View style={styles.root}>
       <View style={styles.header}>
-        <TouchableOpacity
-          accessibilityLabel="Back to lobby"
-          style={styles.backBtn}
-          onPress={onBack}
-        >
-          <Text style={styles.backText}>BACK</Text>
-        </TouchableOpacity>
+        <View style={styles.headerSpacer} />
         <Text style={styles.title}>TOURNAMENTS</Text>
         <TouchableOpacity
           accessibilityLabel="Refresh tournaments"
@@ -394,6 +401,8 @@ export default function TournamentsScreen({
           )}
         </ScrollView>
       )}
+
+      <ArcadeBackButton testID="tournaments-back-btn" onPress={onBack} />
     </View>
   );
 }
@@ -401,6 +410,7 @@ export default function TournamentsScreen({
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#071E54', paddingTop: 18, paddingHorizontal: 14 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
+  headerSpacer: { width: 64 },
   backBtn: { backgroundColor: '#0B3F8F', borderWidth: 1.5, borderColor: '#D4AF37', borderRadius: 8, paddingHorizontal: 12, paddingVertical: 7 },
   backText: { color: '#FFE49E', fontWeight: '900', fontSize: 12 },
   title: { color: '#F5C542', fontWeight: '900', fontSize: 17, flex: 1, textAlign: 'center' },
@@ -411,7 +421,7 @@ const styles = StyleSheet.create({
   tabTextActive: { color: '#071E54' },
   errorText: { color: '#FCA5A5', textAlign: 'center', marginBottom: 8, fontWeight: '700' },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  list: { paddingBottom: 24, gap: 10 },
+  list: { paddingBottom: 96, gap: 10 },
   empty: { color: '#94A3B8', textAlign: 'center', marginTop: 24, fontWeight: '600' },
   card: { backgroundColor: '#0B2B78', borderWidth: 1.5, borderColor: '#D4AF37', borderRadius: 12, padding: 12, gap: 6 },
   cardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },

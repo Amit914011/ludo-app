@@ -24,6 +24,7 @@ export type ProfileSummary = {
   displayName: string;
   playerId: string | null;
   avatar: string;
+  profileImageUrl?: string | null;
   countryCode: string | null;
   level: number;
   vipTier?: number;

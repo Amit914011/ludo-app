@@ -5,7 +5,7 @@ import {
   PressableBounce,
   PulseItem,
 } from '../HomeAnimations';
-import { Avatar } from '../LudoArt';
+import PlayerAvatar from '../PlayerAvatar';
 import { formatNumber, GOLD, makeBox, makeTxt } from './homeLayout';
 
 const INDIA_FLAG = require('../../assets/indiaflage.png');
@@ -14,6 +14,8 @@ export type HomeHeaderProps = {
   s: number;
   sy: number;
   playerName: string;
+  avatarId?: string;
+  profileImageUrl?: string | null;
   rating: number;
   onPressProfile: () => void;
 };
@@ -22,6 +24,8 @@ export default function HomeHeader({
   s,
   sy,
   playerName,
+  avatarId = 'default',
+  profileImageUrl = null,
   rating,
   onPressProfile,
 }: HomeHeaderProps) {
@@ -69,7 +73,13 @@ export default function HomeHeader({
         }}
       >
         <PulseItem maxScale={1.04} duration={1500} pauseMs={900}>
-          <Avatar size={80 * s} />
+          <PlayerAvatar
+            id={avatarId}
+            imageUrl={profileImageUrl}
+            size={82 * s}
+            borderRadius={11 * s}
+            testID="home-profile-avatar"
+          />
         </PulseItem>
       </PressableBounce>
 
@@ -95,8 +105,8 @@ export default function HomeHeader({
             left: 0,
             right: 0,
             textAlign: 'center',
-            fontSize: 58 * s,
-            lineHeight: 64 * s,
+            fontSize: 48 * s,
+            lineHeight: 54 * s,
             color: '#FFFFFF',
             includeFontPadding: false,
           }}
@@ -113,8 +123,8 @@ export default function HomeHeader({
             left: 0,
             right: 0,
             textAlign: 'center',
-            fontSize: 27 * s,
-            lineHeight: 34 * s,
+            fontSize: 24 * s,
+            lineHeight: 20 * s,
             fontWeight: '900',
             color: '#FFF',
             includeFontPadding: false,
@@ -136,7 +146,7 @@ export default function HomeHeader({
           resizeMode="stretch"
           style={{
             width: 58 * s,
-            height: 38 * sy,
+            height: 38 * s,
             borderRadius: 4 * s,
             borderWidth: 1 * s,
             borderColor: '#FFFFFF',

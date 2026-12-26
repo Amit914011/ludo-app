@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import * as RN from 'react-native';
 import {
   Alert,
@@ -13,7 +13,9 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaInsetsContext, SafeAreaView } from 'react-native-safe-area-context';
+const FallbackInsetsContext = createContext<{ top?: number; bottom?: number; left?: number; right?: number } | null>(null);
+import { FONTS } from '../theme/typography';
 import BoardFinishCelebration, {
   type BoardFinishEvent,
 } from '../components/BoardFinishCelebration';
@@ -55,7 +57,7 @@ import { useReducedMotion } from '../components/HomeAnimations';
 import WinnerScreen from './WinnerScreen';
 import Svg, { Path } from 'react-native-svg';
 
-const BACKGROUND = require('../assets/backgroundImage.webp');
+const BACKGROUND = require('../assets/background.png');
 
 // batch several setState calls into one render (less lag)
 const batch: (fn: () => void) => void =
@@ -79,7 +81,7 @@ type Props = {
    BOARD DATA
 ===================================================================== */
 // timings (ms)
-const SETTLE_WAIT = 800; // landing ke baad next action se pehle wait
+const SETTLE_WAIT = 800; // Wait after landing before the next action
 const STEP_MS = 200; // smooth per-cell hop duration (180-230ms)
 const EXIT_MS = 360; // smooth yard-exit arc duration
 
@@ -112,7 +114,19 @@ export default function GameScreen({
   fetchDice,
 }: Props) {
   const { width, height } = useWindowDimensions();
-  const boardSize = Math.max(220, Math.min(width - 16, height - 290));
+  const rawInsets = useContext(SafeAreaInsetsContext ?? FallbackInsetsContext);
+  const insets = {
+    top: rawInsets?.top ?? 0,
+    bottom: rawInsets?.bottom ?? 0,
+    left: rawInsets?.left ?? 0,
+    right: rawInsets?.right ?? 0,
+  };
+  const availW = Math.max(240, width - insets.left - insets.right);
+  const availH = Math.max(300, height - insets.top - insets.bottom);
+  const isLandscape = availW > availH;
+  const boardSize = isLandscape
+    ? Math.max(200, Math.min(availH - 16, availW * 0.54))
+    : Math.max(200, Math.min(availW - 16, availH - 220));
   const u = boardSize / 15;
 
   /* ---------- players in this match ---------- */
@@ -863,19 +877,24 @@ export default function GameScreen({
     const [ox, oy] = HOME_ORIGIN[color];
     const top =
       color === 'green' || color === 'yellow'
-        ? oy * u + u * 0.18
-        : (oy + 5.35) * u;
+        ? (oy + 0.14) * u
+        : (oy + 5.22) * u;
     return {
       position: 'absolute' as const,
       left: ox * u,
       top,
       width: 6 * u,
+      height: 0.64 * u,
+      paddingHorizontal: u * 0.25,
       textAlign: 'center' as const,
+      textAlignVertical: 'center' as const,
       color: '#FFFFFF',
-      fontWeight: '900' as const,
-      fontSize: u * 0.62,
-      textShadowColor: 'rgba(0,0,0,0.45)',
-      textShadowOffset: { width: 1, height: 1 },
+      fontFamily: FONTS.bold,
+      fontSize: Math.min(16, Math.max(9, u * 0.48)),
+      lineHeight: u * 0.58,
+      includeFontPadding: false,
+      textShadowColor: 'rgba(0,0,0,0.55)',
+      textShadowOffset: { width: 0, height: 1 },
       textShadowRadius: 2,
     };
   };
@@ -886,11 +905,26 @@ export default function GameScreen({
   return (
     <View style={styles.root}>
       <StatusBar hidden />
-      <Image
-        source={BACKGROUND}
-        resizeMode="cover"
-        style={StyleSheet.absoluteFill}
-      />
+      <View
+        pointerEvents="none"
+        style={[
+          StyleSheet.absoluteFill,
+          {
+            overflow: 'hidden',
+            alignItems: 'center',
+            justifyContent: 'center',
+          },
+        ]}
+      >
+        <Image
+          source={BACKGROUND}
+          resizeMode="cover"
+          style={{
+            width: Math.max(width, height * (756 / 1344)),
+            height: Math.max(height, width * (1344 / 756)),
+          }}
+        />
+      </View>
       <View
         pointerEvents="none"
         style={[
@@ -900,18 +934,28 @@ export default function GameScreen({
       />
 
       <SafeAreaView style={styles.safe}>
-        <View style={styles.column}>
-          {/* TOP PANELS */}
-          <View style={styles.panelRow}>
-            {renderPanel('green', 'left')}
-            {renderPanel('yellow', 'right')}
-          </View>
+        <View style={isLandscape ? styles.landscapeRow : styles.column}>
+          {isLandscape ? (
+            <View style={[styles.landscapeSideCol, { height: boardSize }]}>
+              {renderPanel('green', 'left')}
+              {renderPanel('red', 'left')}
+            </View>
+          ) : (
+            <View style={styles.panelRow}>
+              {renderPanel('green', 'left')}
+              {renderPanel('yellow', 'right')}
+            </View>
+          )}
 
           {/* BOARD */}
           <View
             style={{ width: boardSize, height: boardSize, alignSelf: 'center' }}
           >
-            <LudoBoard size={boardSize} centerEmblemAnim={centerEmblemAnim} />
+            <LudoBoard
+              size={boardSize}
+              centerEmblemAnim={centerEmblemAnim}
+              usePlayboardImage={mode === 'computer' || mode === 'local'}
+            />
 
             {/* names inside the homes */}
             {activeColors.map(color => (
@@ -920,6 +964,7 @@ export default function GameScreen({
                 pointerEvents="none"
                 style={labelStyle(color)}
                 numberOfLines={1}
+                ellipsizeMode="tail"
               >
                 {nameOf(color)}
               </Text>
@@ -985,13 +1030,22 @@ export default function GameScreen({
             )}
           </View>
 
-          <View style={{ height: 12 }} />
+          {isLandscape ? (
+            <View style={[styles.landscapeSideCol, { height: boardSize }]}>
+              {renderPanel('yellow', 'right')}
+              {renderPanel('blue', 'right')}
+            </View>
+          ) : (
+            <>
+              <View style={{ height: 12 }} />
 
-          {/* BOTTOM PANELS */}
-          <View style={styles.panelRow}>
-            {renderPanel('red', 'left')}
-            {renderPanel('blue', 'right')}
-          </View>
+              {/* BOTTOM PANELS */}
+              <View style={styles.panelRow}>
+                {renderPanel('red', 'left')}
+                {renderPanel('blue', 'right')}
+              </View>
+            </>
+          )}
         </View>
 
         {/* BACK */}
@@ -999,24 +1053,25 @@ export default function GameScreen({
         <TouchableOpacity
           activeOpacity={0.85}
           onPress={requestLeaveMatch}
+          hitSlop={8}
           accessibilityRole="button"
           accessibilityLabel="Go back"
           style={{
             position: 'absolute',
-            left: 10,
-            bottom: 10,
-            width: 52,
-            height: 48,
-            borderRadius: 16,
-            borderWidth: 3,
+            left: Math.max(10, insets.left + 8),
+            bottom: Math.max(10, insets.bottom + 6),
+            width: 42,
+            height: 42,
+            borderRadius: 21,
+            borderWidth: 2.5,
             borderColor: GOLD,
             backgroundColor: '#0A47A0',
             alignItems: 'center',
             justifyContent: 'center',
-            elevation: 10,
+            elevation: 8,
           }}
         >
-          <BackIcon size={30} />
+          <BackIcon size={23} />
         </TouchableOpacity>
 
         <ExitConfirmationModal
@@ -1055,9 +1110,22 @@ export default function GameScreen({
    STYLES
 ===================================================================== */
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#14509F' },
+  root: { flex: 1, backgroundColor: '#14509F', overflow: 'hidden' },
   safe: { flex: 1, backgroundColor: 'transparent' },
   column: { flex: 1, justifyContent: 'center' },
+  landscapeRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 10,
+    gap: 8,
+  },
+  landscapeSideCol: {
+    flex: 1,
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
 
   panelRow: {
     flexDirection: 'row',

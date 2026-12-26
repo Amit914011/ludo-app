@@ -1,5 +1,6 @@
 import React from 'react';
 import { Text, TextStyle, View, ViewStyle } from 'react-native';
+import { FONTS } from '../../theme/typography';
 
 export const GOLD = '#FFC21A';
 export const GOLD_DARK = '#D98E00';
@@ -29,6 +30,7 @@ export type HomeScreenUser = {
   accountStatus?: 'active' | 'suspended' | 'deleted';
   emailVerified?: boolean;
   avatar?: string;
+  profileImageUrl?: string | null;
   countryCode?: string | null;
   preferredLanguage?: 'en' | 'hi';
   level?: number;
@@ -93,7 +95,7 @@ export const makeBox =
     left: x * s,
     top: y * sy,
     width: w * s,
-    height: h * sy,
+    height: h * s,
     ...extra,
   });
 
@@ -102,7 +104,7 @@ export const makeTxt =
   (size: number, color = '#FFFFFF', extra?: TextStyle): TextStyle => ({
     color,
     fontSize: size * s,
-    fontWeight: '900',
+    fontFamily: FONTS.display,
     textShadowColor: '#03193F',
     textShadowOffset: { width: 1.5 * s, height: 2.5 * s },
     textShadowRadius: 3 * s,
@@ -172,7 +174,7 @@ export const AlertBadge = ({
         style={{
           color: '#FFFFFF',
           fontSize: 26 * s,
-          fontWeight: '900',
+          fontFamily: FONTS.display,
           textAlign: 'center',
           includeFontPadding: false,
           textShadowRadius: 0,

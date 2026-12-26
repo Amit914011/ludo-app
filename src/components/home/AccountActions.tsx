@@ -1,6 +1,7 @@
 import React from 'react';
 import { Alert, Text, TouchableOpacity } from 'react-native';
 import { GOLD } from './homeLayout';
+import { FONTS } from '../../theme/typography';
 
 export const askLogoutConfirm = (
   isLoggingOut: boolean,
@@ -12,7 +13,7 @@ export const askLogoutConfirm = (
 
   Alert.alert(
     'Logout',
-    'Are you sure you want to log out of your Ludo Arena account?',
+    'Are you sure you want to log out of your Ludo Dice account?',
     [
       {
         text: 'Cancel',
@@ -30,54 +31,52 @@ export const askLogoutConfirm = (
 export type AccountActionsProps = {
   s: number;
   sy: number;
-  entryMode?: 'offline' | 'online';
+  isAuthenticated?: boolean;
   isLoggingOut: boolean;
-  onPressLogout: () => void;
+  onPressAuthAction: () => void;
 };
 
 export default function AccountActions({
   s,
   sy,
-  entryMode = 'online',
+  isAuthenticated = true,
   isLoggingOut,
-  onPressLogout,
+  onPressAuthAction,
 }: AccountActionsProps) {
-  const isOffline = entryMode === 'offline';
-
   return (
     <TouchableOpacity
       activeOpacity={0.8}
-      disabled={!isOffline && isLoggingOut}
-      onPress={onPressLogout}
+      disabled={isAuthenticated && isLoggingOut}
+      onPress={onPressAuthAction}
       accessibilityRole="button"
-      accessibilityLabel={isOffline ? 'Switch Mode' : 'Logout'}
+      accessibilityLabel={isAuthenticated ? 'Logout' : 'Login'}
       style={{
         position: 'absolute',
         top: 68 * sy,
         left: 12 * s,
-        minHeight: 42 * sy,
+        minHeight: 42 * s,
         paddingHorizontal: 12 * s,
         borderRadius: 12 * s,
         borderWidth: 2 * s,
         borderColor: GOLD,
-        backgroundColor: '#8E1825',
+        backgroundColor: isAuthenticated ? '#8E1825' : '#0B3F8F',
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
         zIndex: 100,
         elevation: 10,
-        opacity: !isOffline && isLoggingOut ? 0.6 : 1,
+        opacity: isAuthenticated && isLoggingOut ? 0.6 : 1,
       }}
     >
       <Text
         style={{
           color: '#FFFFFF',
           fontSize: 20 * s,
-          fontWeight: '900',
+          fontFamily: FONTS.button,
         }}
       >
-        {isOffline
-          ? '⇄ Mode'
+        {!isAuthenticated
+          ? '↪ Login'
           : isLoggingOut
           ? 'Logging out...'
           : '↪ Logout'}

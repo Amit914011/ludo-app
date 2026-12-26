@@ -145,12 +145,14 @@ export type Dice3DProps = {
   value: number;
   rolling: boolean;
   size: number;
+  onRollComplete?: (value: number) => void;
 };
 
 export const Dice3D = React.memo(function Dice3D({
   value,
   rolling,
   size,
+  onRollComplete,
 }: Dice3DProps) {
   const [, setTick] = useState(0);
   const st = useRef({
@@ -174,6 +176,8 @@ export const Dice3D = React.memo(function Dice3D({
   valueRef.current = value;
   const sizeRef = useRef(size);
   sizeRef.current = size;
+  const onRollCompleteRef = useRef(onRollComplete);
+  onRollCompleteRef.current = onRollComplete;
 
   const loopRef = useRef<(ts: number) => void>(() => {});
   loopRef.current = (ts: number) => {
@@ -206,6 +210,7 @@ export const Dice3D = React.memo(function Dice3D({
         st.hop = 0;
         st.dx = 0;
         mode.current = 'idle';
+        onRollCompleteRef.current?.(valueRef.current);
       }
     }
 

@@ -65,11 +65,15 @@ export default function ShopScreen({
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (previewItem !== null) {
+        setPreviewItem(null);
+        return true;
+      }
       onBack();
       return true;
     });
     return () => sub.remove();
-  }, [onBack]);
+  }, [onBack, previewItem]);
 
   const handleBuy = async (item: ShopItem) => {
     if (busy) return;
@@ -220,7 +224,12 @@ export default function ShopScreen({
         />
       )}
 
-      <Modal visible={previewItem !== null} transparent animationType="fade">
+      <Modal
+        visible={previewItem !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPreviewItem(null)}
+      >
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
             <Text style={styles.itemName}>{previewItem?.name}</Text>

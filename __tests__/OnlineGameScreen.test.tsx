@@ -14,8 +14,21 @@ import {
 jest.setTimeout(30000);
 
 jest.mock('../src/components/LudoBoard', () => 'LudoBoard');
-jest.mock('../src/components/Dice', () => ({ Dice3D: 'Dice3D' }));
-jest.mock('../src/components/Token', () => ({ BoardToken: 'BoardToken' }));
+jest.mock('../src/components/Dice', () => ({
+  __esModule: true,
+  default: 'Dice3D',
+  Dice3D: 'Dice3D',
+  DICE_BORDER: 3,
+  DICE_SVG: 44,
+  DICE_TILE: 50,
+}));
+jest.mock('../src/components/Token', () => ({
+  __esModule: true,
+  default: 'BoardToken',
+  BoardToken: 'BoardToken',
+  TokenPin: 'TokenPin',
+  TokenSelectionRing: 'TokenSelectionRing',
+}));
 jest.mock('../src/components/TokenFinishBurst', () => 'TokenFinishBurst');
 jest.mock('../src/components/ExitConfirmationModal', () => 'ExitConfirmationModal');
 jest.mock('../src/screens/WinnerScreen', () => 'WinnerScreen');
@@ -194,8 +207,9 @@ describe('OnlineGameScreen', () => {
       );
     });
 
-    const turnLabel = renderer.root.findByProps({ testID: 'online-turn-label' });
-    expect(String(turnLabel.props.children)).toContain('YOUR TURN');
+    expect(renderer.root.findByProps({ testID: 'online-turn-arrow-red' })).toBeTruthy();
+    expect(renderer.root.findAllByProps({ testID: 'online-turn-arrow-yellow' }).length).toBe(0);
+    expect(renderer.root.findAllByProps({ testID: 'online-dice-pulse-border' }).length).toBe(0);
 
     // Simulate socket disconnect -> reconnecting banner + retry button shown; reconnect -> resyncMatch triggered
     await act(async () => {
@@ -230,12 +244,8 @@ describe('OnlineGameScreen', () => {
         }),
       );
     });
-    expect(
-      String(
-        renderer.root.findByProps({ testID: 'online-turn-label' }).props
-          .children,
-      ),
-    ).toContain('YOUR TURN');
+    expect(renderer.root.findByProps({ testID: 'online-turn-arrow-red' })).toBeTruthy();
+    expect(renderer.root.findAllByProps({ testID: 'online-turn-arrow-yellow' }).length).toBe(0);
 
     const rollBtn = renderer.root.findByProps({ testID: 'online-roll-btn' });
     await act(async () => {

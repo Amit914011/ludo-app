@@ -1,30 +1,41 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
-  BackHandler,
-  Modal,
-  ScrollView,
-  Share,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
+  Animated, BackHandler, Image, Modal, ScrollView, Share, StyleSheet,
+  Text, TouchableOpacity, useWindowDimensions, View,
 } from 'react-native';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
+import Svg, { Path } from 'react-native-svg';
 import TournamentsScreen from './TournamentsScreen';
+import ArcadeBackButton from '../components/ArcadeBackButton';
+import { useToast } from '../components/ArenaToast';
+import OnlinePlayersPanel from '../components/OnlinePlayersPanel';
+import QuickMatchPanel, { MatchmakingScreen, type PlayerCount } from '../components/QuickMatchPanel';
+import PrivateRoomPanel, { RoomLobby } from '../components/PrivateRoomPanel';
+import TokenColorModal, { TOKEN_COLORS } from '../components/TokenColorModal';
+import { FONTS } from '../theme/typography';
 import {
-  fetchModesConfig,
-  fetchTiersConfig,
-  type GameModeConfig,
-  type MatchTierConfig,
+  fetchModesConfig, fetchTiersConfig, type GameModeConfig, type MatchTierConfig,
 } from '../services/walletApi';
 import {
-  realtimeClient,
-  type MatchStartEvent,
-  type QueueStatusEvent,
-  type RoomColor,
-  type RoomUpdateEvent,
+  realtimeClient, type MatchStartEvent, type OnlinePlayerSummary,
+  type QueueStatusEvent, type QuickMatchInviteSession, type RoomColor, type RoomUpdateEvent,
 } from '../services/realtimeClient';
+
+const BACKGROUND = require('../assets/background.png');
+const CROWN_IMG = require('../assets/crown.png');
+const FallbackInsetsContext = createContext<{ top?: number; bottom?: number; left?: number; right?: number } | null>(null);
+
+const LobbyBoltIcon = ({ color, size = 16 }: { color: string; size?: number }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24">
+    <Path d="M13 2 L4 14 H11 L10 22 L20 10 H13 Z" fill={color} />
+  </Svg>
+);
+
+const LobbyShieldIcon = ({ color, size = 16 }: { color: string; size?: number }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24">
+    <Path d="M12 2 L4 5.5 V11.5 C4 16.8 7.4 21.4 12 22.8 C16.6 21.4 20 16.8 20 11.5 V5.5 L12 2 Z" fill={color} />
+  </Svg>
+);
 
 export type OnlineLobbyMode = 'quickMatch' | 'privateRoom';
 
@@ -33,15 +44,9 @@ export type OnlineLobbyScreenProps = {
   currentUserId: string;
   userCoins?: number;
   accessToken?: string | null;
+  exitedMatchIds?: string[];
   onBack: () => void;
   onMatchStart?: (match: MatchStartEvent) => void;
-};
-
-const COLOR_HEX: Record<RoomColor, string> = {
-  red: '#E02424',
-  green: '#16A34A',
-  yellow: '#EAB308',
-  blue: '#2563EB',
 };
 
 const FRIENDLY_ERROR: Record<string, string> = {
@@ -55,6 +60,20 @@ const FRIENDLY_ERROR: Record<string, string> = {
   CONNECTION_ERROR: 'Not connected to the game server. Please try again.',
   INSUFFICIENT_COINS: 'Not enough coins for this table.',
   FEATURE_DISABLED: 'Paid coin tables are currently disabled.',
+  COLOR_TAKEN: 'That token color is already taken in this room. Please choose another.',
+  INVALID_COLOR: 'Please select a valid token color.',
+  NO_COLORS_AVAILABLE: 'No unique token colors remain in this room.',
+};
+
+const CLASSIC_MODE: GameModeConfig = {
+  id: 'classic@1',
+  name: 'Classic',
+  description: 'Traditional 4-token Ludo rules.',
+  enabled: true,
+  tokensPerPlayer: 4,
+  timeLimitSeconds: null,
+  xpMultiplier: 1,
+  rewardMultiplier: 1,
 };
 
 export default function OnlineLobbyScreen({
@@ -62,43 +81,115 @@ export default function OnlineLobbyScreen({
   currentUserId,
   userCoins = 0,
   accessToken = null,
+  exitedMatchIds = [],
   onBack,
   onMatchStart,
 }: OnlineLobbyScreenProps) {
+  const { width, height } = useWindowDimensions();
+  const rawInsets = useContext(SafeAreaInsetsContext ?? FallbackInsetsContext);
+  const insets = {
+    top: rawInsets?.top ?? 0,
+    left: rawInsets?.left ?? 0,
+    right: rawInsets?.right ?? 0,
+  };
+  const sidePad = Math.max(16, insets.left + 12, insets.right + 12);
+  const bgW = Math.max(width, height * (756 / 1344));
+  const bgH = Math.max(height, width * (1344 / 756));
+
   const [tab, setTab] = useState<OnlineLobbyMode>(initialMode);
+  const [tabBarW, setTabBarW] = useState(0);
+  const tabSlide = useRef(new Animated.Value(initialMode === 'quickMatch' ? 0 : 1)).current;
+
+  useEffect(() => {
+    Animated.spring(tabSlide, {
+      toValue: tab === 'quickMatch' ? 0 : 1,
+      friction: 8,
+      tension: 110,
+      useNativeDriver: true,
+    }).start();
+  }, [tab, tabSlide]);
+
   const [showTournaments, setShowTournaments] = useState(false);
-  const [playerCount, setPlayerCount] = useState<2 | 4>(2);
+  const [playerCount, setPlayerCount] = useState<PlayerCount>(2);
   const [tiers, setTiers] = useState<MatchTierConfig[]>([]);
-  const [modes, setModes] = useState<GameModeConfig[]>([
-    {
-      id: 'classic@1',
-      name: 'Classic',
-      description: 'Traditional 4-token Ludo rules.',
-      enabled: true,
-      tokensPerPlayer: 4,
-      timeLimitSeconds: null,
-      xpMultiplier: 1,
-      rewardMultiplier: 1,
-    },
-  ]);
-  const [selectedModeId, setSelectedModeId] = useState<string>('classic@1');
+  const [modes, setModes] = useState<GameModeConfig[]>([CLASSIC_MODE]);
+  const [selectedModeId, setSelectedModeId] = useState('classic@1');
   const [liveTiersEnabled, setLiveTiersEnabled] = useState(false);
   const [tiersLoading, setTiersLoading] = useState(false);
-  const [selectedTierId, setSelectedTierId] = useState<string>('free');
+  const [selectedTierId, setSelectedTierId] = useState('free');
   const [showEntryConfirm, setShowEntryConfirm] = useState(false);
   const [showLowCoinsModal, setShowLowCoinsModal] = useState(false);
   const [roomCodeInput, setRoomCodeInput] = useState('');
   const [queueState, setQueueState] = useState<QueueStatusEvent | null>(null);
   const [room, setRoom] = useState<RoomUpdateEvent | null>(null);
+  const { showToast, hideToast } = useToast();
   const [isBusy, setIsBusy] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [infoMsg, setInfoMsg] = useState<string | null>(null);
+
+  const notifyError = useCallback(
+    (message: string) => {
+      showToast({
+        variant: 'error',
+        title: 'Quick Match',
+        message,
+        durationMs: 4200,
+      });
+    },
+    [showToast],
+  );
+
+  const notifyInfo = useCallback(
+    (message: string) => {
+      showToast({
+        variant: 'info',
+        title: 'Quick Match',
+        message,
+        durationMs: 2800,
+      });
+    },
+    [showToast],
+  );
+
+  const notifySuccess = useCallback(
+    (message: string) => {
+      showToast({
+        variant: 'success',
+        title: 'Quick Match',
+        message,
+        durationMs: 2600,
+      });
+    },
+    [showToast],
+  );
+
+  useEffect(() => () => hideToast(), [hideToast]);
+  const [showOnlinePlayers, setShowOnlinePlayers] = useState(false);
+  const [onlinePlayers, setOnlinePlayers] = useState<OnlinePlayerSummary[]>([]);
+  const [loadingPlayers, setLoadingPlayers] = useState(false);
+  const [selectedOpponents, setSelectedOpponents] = useState<string[]>([]);
+  const [activeInvite, setActiveInvite] = useState<QuickMatchInviteSession | null>(null);
+  const [incomingInvite, setIncomingInvite] = useState<QuickMatchInviteSession | null>(null);
+  const [roomColor, setRoomColor] = useState<RoomColor | null>(null);
+  const [colorModalMode, setColorModalMode] = useState<'create' | 'join' | null>(null);
+  const [unavailableRoomColors, setUnavailableRoomColors] = useState<RoomColor[]>([]);
   const actionLockRef = useRef(false);
+  const backLockRef = useRef(false);
+  const showOnlinePlayersRef = useRef(false);
+  showOnlinePlayersRef.current = showOnlinePlayers;
+  const activeInviteRef = useRef<QuickMatchInviteSession | null>(null);
+  activeInviteRef.current = activeInvite;
+  const incomingInviteRef = useRef<QuickMatchInviteSession | null>(null);
+  incomingInviteRef.current = incomingInvite;
+  const selectedOpponentsRef = useRef<string[]>([]);
+  selectedOpponentsRef.current = selectedOpponents;
+  const dismissedMatchIdsRef = useRef<Set<string>>(new Set(exitedMatchIds));
+  useEffect(() => {
+    for (const id of exitedMatchIds) {
+      dismissedMatchIdsRef.current.add(id);
+    }
+  }, [exitedMatchIds]);
 
   const mapError = useCallback((code?: string, fallback?: string) => {
-    if (code && FRIENDLY_ERROR[code]) {
-      return FRIENDLY_ERROR[code];
-    }
+    if (code && FRIENDLY_ERROR[code]) return FRIENDLY_ERROR[code];
     return fallback || 'Something went wrong. Please try again.';
   }, []);
 
@@ -106,37 +197,80 @@ export default function OnlineLobbyScreen({
     const offQueue = realtimeClient.onQueueStatus(evt => {
       setQueueState(evt);
       if (evt.state === 'timeout') {
-        setErrorMsg(evt.message || 'No opponents found. Queue timed out.');
+        notifyError(evt.message || 'No opponents found. Queue timed out.');
       } else if (evt.state === 'cancelled') {
-        setInfoMsg('Matchmaking cancelled.');
+        notifyInfo('Matchmaking cancelled.');
       } else if (evt.state === 'matched') {
-        setErrorMsg(null);
+        hideToast();
       }
     });
-
     const offRoom = realtimeClient.onRoomUpdate(evt => {
       setRoom(evt);
-      if (evt.state === 'expired') {
-        setErrorMsg('Private room expired due to inactivity.');
-      }
+      if (evt.state === 'expired') notifyError('Private room expired due to inactivity.');
     });
-
     const offKicked = realtimeClient.onRoomKicked(evt => {
       setRoom(null);
-      setErrorMsg(evt.reason || `Removed from room ${evt.code}.`);
+      notifyError(evt.reason || `Removed from room ${evt.code}.`);
     });
-
     const offMatchStart = realtimeClient.onMatchStart(evt => {
+      if (evt?.matchId && dismissedMatchIdsRef.current.has(evt.matchId)) {
+        return;
+      }
       onMatchStart?.(evt);
     });
-
+    const offInviteRecv = realtimeClient.onQuickMatchInviteReceived?.(inv => {
+      setIncomingInvite(inv);
+    });
+    const offInviteUpd = realtimeClient.onQuickMatchInviteUpdated?.(inv => {
+      const prevActive = activeInviteRef.current;
+      if (prevActive?.inviteId === inv.inviteId || inv.hostId === currentUserId) {
+        if (inv.state === 'pending') {
+          setActiveInvite(inv);
+        } else if (inv.state === 'started') {
+          setActiveInvite(null);
+        } else {
+          setActiveInvite(null);
+          notifyError(inv.reason || 'Invitation ended. Please select opponents again.');
+        }
+      }
+      const prevIncoming = incomingInviteRef.current;
+      if (prevIncoming?.inviteId === inv.inviteId) {
+        if (inv.state === 'pending') {
+          setIncomingInvite(inv);
+        } else {
+          setIncomingInvite(null);
+          if (inv.state !== 'started' && inv.reason) {
+            notifyInfo(inv.reason);
+          }
+        }
+      }
+    });
     return () => {
       offQueue();
       offRoom();
       offKicked();
       offMatchStart();
+      offInviteRecv?.();
+      offInviteUpd?.();
     };
-  }, [onMatchStart]);
+  }, [currentUserId, hideToast, notifyError, notifyInfo, onMatchStart]);
+
+  useEffect(() => {
+    realtimeClient
+      .fetchPendingQuickInvite?.()
+      .then(res => {
+        if (!res?.ok || !res.invite || res.invite.state !== 'pending') return;
+        const inv = res.invite;
+        const myOpp = inv.opponents.find(o => o.userId === currentUserId);
+        if (myOpp && myOpp.status === 'pending') {
+          setIncomingInvite(inv);
+        } else {
+          setActiveInvite(inv);
+          setShowOnlinePlayers(true);
+        }
+      })
+      .catch(() => {});
+  }, [currentUserId]);
 
   useEffect(() => {
     let active = true;
@@ -147,54 +281,131 @@ export default function OnlineLobbyScreen({
         setTiers(cfg.tiers || []);
         setLiveTiersEnabled(Boolean(cfg.liveCoinTiersEnabled));
       })
-      .catch(() => {
-        // Keep free tier available even if tier config fetch fails
-      })
+      .catch(() => {})
       .finally(() => {
         if (active) setTiersLoading(false);
       });
     fetchModesConfig()
       .then(cfg => {
-        if (!active || !cfg?.modes?.length) return;
-        setModes(cfg.modes);
+        if (active && cfg?.modes?.length) setModes(cfg.modes);
       })
-      .catch(() => {
-        // Keep Classic fallback when offline/unreachable
-      });
+      .catch(() => {});
     return () => {
       active = false;
     };
   }, []);
 
+  const loadOnlinePlayers = useCallback(async () => {
+    if (!realtimeClient.fetchOnlinePlayers) return;
+    setLoadingPlayers(true);
+    try {
+      const res = await realtimeClient.fetchOnlinePlayers();
+      if (!res.ok) {
+        notifyError(mapError(res.code, res.message));
+        return;
+      }
+      const nextList = (res.players || []).filter(p => p.userId !== currentUserId);
+      setOnlinePlayers(nextList);
+      const availIds = new Set(
+        nextList.filter(p => p.online && p.availability === 'available').map(p => p.userId),
+      );
+      const prevSelected = selectedOpponentsRef.current;
+      const filtered = prevSelected.filter(id => availIds.has(id));
+      if (filtered.length < prevSelected.length) {
+        setSelectedOpponents(filtered);
+        notifyInfo('A selected player is no longer available and was removed.');
+      }
+    } catch {
+      notifyError('Unable to load online players. Please try again.');
+    } finally {
+      setLoadingPlayers(false);
+    }
+  }, [currentUserId, mapError, notifyError, notifyInfo]);
+
+  useEffect(() => {
+    const offPresence = realtimeClient.onPresencePlayersChanged?.(() => {
+      if (showOnlinePlayersRef.current) {
+        void loadOnlinePlayers();
+      }
+    });
+    const offConn = realtimeClient.onConnectionStateChange?.(state => {
+      if (state === 'connected' && showOnlinePlayersRef.current) {
+        void loadOnlinePlayers();
+      }
+    });
+    return () => {
+      offPresence?.();
+      offConn?.();
+    };
+  }, [loadOnlinePlayers]);
+
   const handleBackPress = useCallback(async () => {
-    if (actionLockRef.current) return;
-    if (queueState?.state === 'searching') {
-      actionLockRef.current = true;
-      await realtimeClient.cancelQueue();
-      actionLockRef.current = false;
+    if (colorModalMode !== null) {
+      setColorModalMode(null);
+      return;
     }
-    if (room && room.state === 'waiting') {
-      actionLockRef.current = true;
-      await realtimeClient.leaveRoom({ code: room.code });
-      actionLockRef.current = false;
+    if (incomingInvite) {
+      const invId = incomingInvite.inviteId;
+      setIncomingInvite(null);
+      void realtimeClient.respondQuickMatchInvite?.({ inviteId: invId, accept: false });
+      return;
     }
-    onBack();
-  }, [onBack, queueState?.state, room]);
+    if (showEntryConfirm) {
+      setShowEntryConfirm(false);
+      return;
+    }
+    if (showLowCoinsModal) {
+      setShowLowCoinsModal(false);
+      return;
+    }
+    if (activeInvite && activeInvite.state === 'pending') {
+      const invId = activeInvite.inviteId;
+      setActiveInvite(null);
+      void realtimeClient.cancelQuickMatchInvite?.({ inviteId: invId });
+      return;
+    }
+    if (showOnlinePlayers && tab === 'quickMatch' && !room) {
+      setShowOnlinePlayers(false);
+      setSelectedOpponents([]);
+      hideToast();
+      return;
+    }
+    if (actionLockRef.current || backLockRef.current) return;
+    backLockRef.current = true;
+    try {
+      if (queueState?.state === 'searching') {
+        actionLockRef.current = true;
+        await realtimeClient.cancelQueue();
+        actionLockRef.current = false;
+      }
+      if (room && room.state === 'waiting') {
+        actionLockRef.current = true;
+        await realtimeClient.leaveRoom({ code: room.code });
+        actionLockRef.current = false;
+      }
+      onBack();
+    } catch {
+      actionLockRef.current = false;
+      backLockRef.current = false;
+    }
+  }, [activeInvite, colorModalMode, hideToast, incomingInvite, onBack, queueState?.state, room, showEntryConfirm, showLowCoinsModal, showOnlinePlayers, tab]);
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (showTournaments) {
+        return false;
+      }
       void handleBackPress();
       return true;
     });
     return () => sub.remove();
-  }, [handleBackPress]);
+  }, [handleBackPress, showTournaments]);
 
   const runLocked = async (fn: () => Promise<void>) => {
     if (actionLockRef.current) return;
     actionLockRef.current = true;
     setIsBusy(true);
-    setErrorMsg(null);
-    setInfoMsg(null);
+    hideToast();
     try {
       await fn();
     } finally {
@@ -205,118 +416,169 @@ export default function OnlineLobbyScreen({
 
   const selectedTier = tiers.find(t => t.id === selectedTierId);
 
-  const executeJoinQueue = (tierId: string) =>
+  const selectedMode = modes.find(m => m.id === selectedModeId);
+
+  const executeSendQuickInvite = () =>
     runLocked(async () => {
-      const res = await realtimeClient.joinQueue({
+      const required = playerCount - 1;
+      const uniqueIds = Array.from(new Set(selectedOpponents)).filter(
+        id => id !== currentUserId,
+      );
+      if (uniqueIds.length !== required) {
+        notifyError(`Please select exactly ${required} opponent(s).`);
+        return;
+      }
+      const res = await realtimeClient.sendQuickMatchInvite({
+        opponentIds: uniqueIds,
         players: playerCount,
-        tier: tierId,
+        tier: selectedTierId || 'free',
         rulesetId: selectedModeId,
       });
       if (!res.ok) {
         if (res.code === 'INSUFFICIENT_COINS') {
           setShowLowCoinsModal(true);
         }
-        setErrorMsg(mapError(res.code, res.message));
+        notifyError(mapError(res.code, res.message));
+        void loadOnlinePlayers();
         return;
       }
-      if (res.status === 'matched' && res.room) {
-        setRoom(res.room);
-      } else {
-        setQueueState({
-          state: 'searching',
-          waitedMs: 0,
-          playersFound: res.playersFound ?? 1,
-          playersNeeded: res.playersNeeded ?? playerCount,
-        });
-      }
+      setActiveInvite(res.invite);
     });
 
   const handleFindMatch = () => {
+    hideToast();
     if (selectedTier && selectedTier.entryFee > 0) {
       if (!liveTiersEnabled) {
-        setErrorMsg('Paid coin tables are currently disabled.');
+        notifyError('Paid coin tables are currently disabled.');
         return;
       }
       if (userCoins < selectedTier.entryFee) {
         setShowLowCoinsModal(true);
         return;
       }
+    }
+    setSelectedOpponents([]);
+    setActiveInvite(null);
+    setShowOnlinePlayers(true);
+    void loadOnlinePlayers();
+  };
+
+  const handleConfirmOpponents = () => {
+    const required = playerCount - 1;
+    if (selectedOpponents.length !== required) {
+      notifyError(`Select ${required} opponent(s) to continue.`);
+      return;
+    }
+    if (selectedTier && selectedTier.entryFee > 0) {
       setShowEntryConfirm(true);
       return;
     }
-    void executeJoinQueue(selectedTierId || 'free');
+    void executeSendQuickInvite();
+  };
+
+  const handleToggleOpponent = (uid: string) => {
+    if (uid === currentUserId) return;
+    const required = playerCount - 1;
+    hideToast();
+    setSelectedOpponents(prev => {
+      if (prev.includes(uid)) {
+        return prev.filter(id => id !== uid);
+      }
+      if (prev.length >= required) {
+        return prev;
+      }
+      return [...prev, uid];
+    });
   };
 
   const handleCancelQueue = () =>
     runLocked(async () => {
       const res = await realtimeClient.cancelQueue();
       if (!res.ok) {
-        setErrorMsg(mapError(res.code, res.message));
+        notifyError(mapError(res.code, res.message));
         return;
       }
-      setQueueState({
-        state: 'cancelled',
-        waitedMs: 0,
-        playersFound: 0,
-      });
+      setQueueState({ state: 'cancelled', waitedMs: 0, playersFound: 0 });
     });
 
-  const handleCreateRoom = () =>
-    runLocked(async () => {
+  const handleCreateRoom = (colorOverride?: RoomColor) => {
+    const chosen = colorOverride ?? roomColor;
+    if (!chosen) {
+      setUnavailableRoomColors([]);
+      setColorModalMode('create');
+      return;
+    }
+    void runLocked(async () => {
       const res = await realtimeClient.createRoom({
-        players: playerCount,
+        players: playerCount === 2 ? 2 : 4,
         rulesetId: selectedModeId,
+        preferredColor: chosen,
       });
       if (!res.ok) {
-        setErrorMsg(mapError(res.code, res.message));
+        notifyError(mapError(res.code, res.message));
         return;
       }
+      setColorModalMode(null);
       setRoom(res.room);
     });
+  };
 
-  const handleJoinRoom = () =>
+  const handleJoinRoom = (colorOverride?: RoomColor) =>
     runLocked(async () => {
       const code = roomCodeInput.trim().toUpperCase();
       if (code.length < 4) {
-        setErrorMsg('Enter a valid room code.');
+        notifyError('Enter a valid room code.');
         return;
       }
-      const res = await realtimeClient.joinRoom({ code });
+      const chosen = colorOverride ?? roomColor ?? undefined;
+      const res = await realtimeClient.joinRoom({
+        code,
+        ...(chosen ? { preferredColor: chosen } : {}),
+      });
       if (!res.ok) {
-        setErrorMsg(mapError(res.code, res.message));
+        if (res.code === 'COLOR_TAKEN') {
+          const rErr = res as { availableColors?: RoomColor[] };
+          const avail = new Set(rErr.availableColors ?? []);
+          setUnavailableRoomColors(
+            TOKEN_COLORS.map(c => c.key).filter(k => !avail.has(k)),
+          );
+          setRoomColor(null);
+          setColorModalMode('join');
+        }
+        notifyError(mapError(res.code, res.message));
         return;
       }
+      setColorModalMode(null);
       setRoom(res.room);
     });
 
   const handleToggleReady = () => {
     if (!room) return;
     const me = room.players.find(p => p.userId === currentUserId);
-    const nextReady = !(me?.ready ?? false);
     void runLocked(async () => {
-      const res = await realtimeClient.setRoomReady({
-        code: room.code,
-        ready: nextReady,
-      });
+      const res = await realtimeClient.setRoomReady({ code: room.code, ready: !(me?.ready ?? false) });
       if (!res.ok) {
-        setErrorMsg(mapError(res.code, res.message));
+        notifyError(mapError(res.code, res.message));
         return;
       }
       setRoom(res.room);
     });
   };
 
-  const handleSetRoomPlayers = (nextCount: 2 | 4) => {
+  const handleSetRoomPlayers = (nextCount: PlayerCount) => {
     if (!room) return;
+    const seats: 2 | 4 = nextCount === 2 ? 2 : 4;
+    if (room.maxPlayers === seats) {
+      setPlayerCount(nextCount);
+      return;
+    }
     void runLocked(async () => {
-      const res = await realtimeClient.setRoomPlayers({
-        code: room.code,
-        players: nextCount,
-      });
+      const res = await realtimeClient.setRoomPlayers({ code: room.code, players: seats });
       if (!res.ok) {
-        setErrorMsg(mapError(res.code, res.message));
+        notifyError(mapError(res.code, res.message));
         return;
       }
+      setPlayerCount(nextCount);
       setRoom(res.room);
     });
   };
@@ -324,12 +586,9 @@ export default function OnlineLobbyScreen({
   const handleKick = (targetUserId: string) => {
     if (!room) return;
     void runLocked(async () => {
-      const res = await realtimeClient.kickFromRoom({
-        code: room.code,
-        userId: targetUserId,
-      });
+      const res = await realtimeClient.kickFromRoom({ code: room.code, userId: targetUserId });
       if (!res.ok) {
-        setErrorMsg(mapError(res.code, res.message));
+        notifyError(mapError(res.code, res.message));
         return;
       }
       setRoom(res.room);
@@ -341,7 +600,7 @@ export default function OnlineLobbyScreen({
     void runLocked(async () => {
       const res = await realtimeClient.startRoom({ code: room.code });
       if (!res.ok) {
-        setErrorMsg(mapError(res.code, res.message));
+        notifyError(mapError(res.code, res.message));
         return;
       }
       setRoom(res.room);
@@ -353,23 +612,26 @@ export default function OnlineLobbyScreen({
     void runLocked(async () => {
       const res = await realtimeClient.leaveRoom({ code: room.code });
       if (!res.ok) {
-        setErrorMsg(mapError(res.code, res.message));
+        notifyError(mapError(res.code, res.message));
         return;
       }
       setRoom(null);
-      setInfoMsg('Left the room.');
+      notifySuccess('Left the room.');
     });
   };
 
   const handleShareCode = async () => {
     if (!room) return;
     try {
-      await Share.share({
-        message: `Join my Ludo Arena private room! Code: ${room.code}`,
-      });
+      await Share.share({ message: `Join my Ludo Dice private room! Code: ${room.code}` });
     } catch {
-      // User dismissed share sheet
+      // User dismissed the share sheet
     }
+  };
+
+  const selectTab = (next: OnlineLobbyMode) => {
+    hideToast();
+    setTab(next);
   };
 
   const isSearching = queueState?.state === 'searching';
@@ -383,834 +645,320 @@ export default function OnlineLobbyScreen({
       />
     );
   }
-  const meInRoom = room?.players.find(p => p.userId === currentUserId) ?? null;
-  const isHost = room?.hostId === currentUserId;
-  const allReady =
-    Boolean(room) &&
-    room!.players.length >= 2 &&
-    room!.players.every(p => p.ready);
+
 
   return (
     <View style={styles.root}>
-      <View style={styles.header}>
-        <TouchableOpacity
-          testID="lobby-back-btn"
-          style={styles.backBtn}
-          onPress={() => void handleBackPress()}
-          activeOpacity={0.8}
-        >
-          <Text style={styles.backBtnText}>BACK</Text>
-        </TouchableOpacity>
-        <Text style={styles.title}>
-          {tab === 'quickMatch' ? 'QUICK MATCH' : 'PRIVATE ROOM'}
+      <View pointerEvents="none" style={styles.bgWrap}>
+        <Image testID="lobby-bg-image" source={BACKGROUND} resizeMode="cover" style={{ width: bgW, height: bgH }} />
+      </View>
+      <View pointerEvents="none" style={styles.bgShade} />
+
+      <View style={[styles.header, { paddingTop: Math.max(insets.top + 8, 14), paddingHorizontal: sidePad }]}>
+        <Text style={styles.title} numberOfLines={1}>
+          {tab === 'quickMatch' ? 'Quick Match' : 'Private Room'}
         </Text>
         {accessToken ? (
           <TouchableOpacity
             accessibilityLabel="Open Tournaments"
-            style={styles.smallGoldBtn}
+            style={styles.tournamentBtn}
             onPress={() => setShowTournaments(true)}
           >
-            <Text style={styles.smallGoldBtnText}>TOURNAMENTS</Text>
+            <Image source={CROWN_IMG} resizeMode="contain" style={styles.crown} />
+            <Text style={styles.tournamentText}>TOURNAMENTS</Text>
           </TouchableOpacity>
-        ) : (
-          <View style={styles.headerSpacer} />
-        )}
+        ) : null}
       </View>
 
       {!room && !isSearching && (
-        <View style={styles.tabRow}>
-          <TouchableOpacity
-            testID="tab-quick-match"
-            style={[styles.tabBtn, tab === 'quickMatch' && styles.tabBtnActive]}
-            onPress={() => {
-              setErrorMsg(null);
-              setInfoMsg(null);
-              setTab('quickMatch');
-            }}
-          >
-            <Text style={styles.tabText}>QUICK MATCH</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            testID="tab-private-room"
-            style={[styles.tabBtn, tab === 'privateRoom' && styles.tabBtnActive]}
-            onPress={() => {
-              setErrorMsg(null);
-              setInfoMsg(null);
-              setTab('privateRoom');
-            }}
-          >
-            <Text style={styles.tabText}>PRIVATE ROOM</Text>
-          </TouchableOpacity>
+        <View style={styles.tabWrap}>
+          <View style={styles.tabRow} onLayout={e => setTabBarW(e.nativeEvent.layout.width)}>
+            {tabBarW > 12 && (
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  styles.tabPill,
+                  {
+                    width: (tabBarW - 14) / 2,
+                    transform: [
+                      {
+                        translateX: tabSlide.interpolate({
+                          inputRange: [0, 1],
+                          outputRange: [0, (tabBarW - 14) / 2 + 6],
+                        }),
+                      },
+                    ],
+                  },
+                ]}
+              />
+            )}
+            <TouchableOpacity testID="tab-quick-match" style={styles.tabBtn} onPress={() => selectTab('quickMatch')}>
+              <LobbyBoltIcon color={tab === 'quickMatch' ? '#FFC21A' : '#93C5FD'} />
+              <Text style={styles.tabText}>QUICK MATCH</Text>
+            </TouchableOpacity>
+            <TouchableOpacity testID="tab-private-room" style={styles.tabBtn} onPress={() => selectTab('privateRoom')}>
+              <LobbyShieldIcon color={tab === 'privateRoom' ? '#FFC21A' : '#93C5FD'} />
+              <Text style={styles.tabText}>PRIVATE ROOM</Text>
+            </TouchableOpacity>
+          </View>
         </View>
       )}
 
-      <ScrollView contentContainerStyle={styles.content}>
-        {errorMsg && (
-          <View testID="lobby-error-banner" style={styles.errorBanner}>
-            <Text style={styles.errorText}>{errorMsg}</Text>
-          </View>
-        )}
-
-        {infoMsg && !errorMsg && (
-          <View style={styles.infoBanner}>
-            <Text style={styles.infoText}>{infoMsg}</Text>
-          </View>
-        )}
-
+      <ScrollView
+        contentContainerStyle={[styles.content, { paddingHorizontal: sidePad }]}
+        showsVerticalScrollIndicator={false}
+      >
         {room ? (
-          <View testID="room-card" style={styles.card}>
-            <View style={styles.roomHeaderRow}>
-              <View>
-                <Text style={styles.cardLabel}>
-                  {room.kind === 'quick_match'
-                    ? 'QUICK MATCH ROOM'
-                    : 'PRIVATE ROOM (FREE PLAY)'}
-                </Text>
-                <Text testID="room-code-display" style={styles.roomCodeText}>
-                  {room.code}
-                </Text>
-              </View>
-              {room.kind === 'private' && room.state === 'waiting' && (
-                <TouchableOpacity
-                  testID="share-room-btn"
-                  style={styles.smallGoldBtn}
-                  onPress={() => void handleShareCode()}
-                >
-                  <Text style={styles.smallGoldBtnText}>SHARE</Text>
-                </TouchableOpacity>
-              )}
-            </View>
-
-            <Text style={styles.statusSubText}>
-              Status: {room.state.toUpperCase()} • Players:{' '}
-              {room.players.length}/{room.maxPlayers}
-            </Text>
-
-            {room.kind === 'private' &&
-              isHost &&
-              room.state === 'waiting' && (
-                <View style={styles.countRow}>
-                  <Text style={styles.sectionLabel}>Room Size:</Text>
-                  <TouchableOpacity
-                    testID="room-size-2"
-                    style={[
-                      styles.pillBtn,
-                      room.maxPlayers === 2 && styles.pillBtnActive,
-                    ]}
-                    disabled={isBusy || room.players.length > 2}
-                    onPress={() => handleSetRoomPlayers(2)}
-                  >
-                    <Text style={styles.pillText}>2P</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    testID="room-size-4"
-                    style={[
-                      styles.pillBtn,
-                      room.maxPlayers === 4 && styles.pillBtnActive,
-                    ]}
-                    disabled={isBusy}
-                    onPress={() => handleSetRoomPlayers(4)}
-                  >
-                    <Text style={styles.pillText}>4P</Text>
-                  </TouchableOpacity>
-                </View>
-              )}
-
-            <View style={styles.playersList}>
-              {room.players.map(p => (
-                <View key={p.userId} style={styles.playerRow}>
-                  <View
-                    style={[
-                      styles.colorDot,
-                      { backgroundColor: COLOR_HEX[p.color] },
-                    ]}
-                  />
-                  <View style={styles.playerMeta}>
-                    <Text style={styles.playerName}>
-                      {p.displayName}
-                      {p.userId === room.hostId ? ' (Host)' : ''}
-                      {p.userId === currentUserId ? ' • You' : ''}
-                    </Text>
-                    <Text style={styles.playerSub}>
-                      {p.color.toUpperCase()} •{' '}
-                      {p.ready ? 'READY' : 'NOT READY'}
-                      {!p.connected ? ' • RECONNECTING' : ''}
-                    </Text>
-                  </View>
-                  {isHost &&
-                    room.kind === 'private' &&
-                    room.state === 'waiting' &&
-                    p.userId !== currentUserId && (
-                      <TouchableOpacity
-                        testID={`kick-${p.userId}`}
-                        style={styles.kickBtn}
-                        disabled={isBusy}
-                        onPress={() => handleKick(p.userId)}
-                      >
-                        <Text style={styles.kickBtnText}>KICK</Text>
-                      </TouchableOpacity>
-                    )}
-                </View>
-              ))}
-            </View>
-
-            {room.state === 'started' && (
-              <View testID="match-ready-banner" style={styles.matchedBanner}>
-                <Text style={styles.matchedTitle}>MATCH READY</Text>
-                <Text style={styles.matchedSub}>
-                  Match ID: {room.matchId} • Online board sync arrives in Phase
-                  6.
-                </Text>
-              </View>
-            )}
-
-            {room.kind === 'private' && room.state === 'waiting' && (
-              <View style={styles.actionsStack}>
-                {meInRoom && (
-                  <TouchableOpacity
-                    testID="toggle-ready-btn"
-                    style={styles.secondaryBtn}
-                    disabled={isBusy}
-                    onPress={handleToggleReady}
-                  >
-                    <Text style={styles.secondaryBtnText}>
-                      {meInRoom.ready ? 'SET NOT READY' : 'MARK READY'}
-                    </Text>
-                  </TouchableOpacity>
-                )}
-
-                {isHost && (
-                  <TouchableOpacity
-                    testID="start-room-btn"
-                    style={[
-                      styles.primaryBtn,
-                      (!allReady || isBusy) && styles.btnDisabled,
-                    ]}
-                    disabled={isBusy}
-                    onPress={handleStartRoom}
-                  >
-                    <Text style={styles.primaryBtnText}>START MATCH</Text>
-                  </TouchableOpacity>
-                )}
-
-                <TouchableOpacity
-                  testID="leave-room-btn"
-                  style={styles.dangerBtn}
-                  disabled={isBusy}
-                  onPress={handleLeaveRoom}
-                >
-                  <Text style={styles.dangerBtnText}>LEAVE ROOM</Text>
-                </TouchableOpacity>
-              </View>
-            )}
-          </View>
-        ) : isSearching ? (
-          <View testID="searching-card" style={styles.card}>
-            <ActivityIndicator size="large" color="#F5C542" />
-            <Text style={styles.searchingTitle}>SEARCHING FOR PLAYERS...</Text>
-            <Text testID="searching-count" style={styles.statusSubText}>
-              Players found: {queueState?.playersFound ?? 1}/
-              {queueState?.playersNeeded ?? playerCount}
-            </Text>
-            <TouchableOpacity
-              testID="cancel-queue-btn"
-              style={styles.dangerBtn}
-              disabled={isBusy}
-              onPress={handleCancelQueue}
-            >
-              <Text style={styles.dangerBtnText}>CANCEL SEARCH</Text>
-            </TouchableOpacity>
-          </View>
-        ) : tab === 'quickMatch' ? (
-          <View testID="quick-match-card" style={styles.card}>
-            <Text style={styles.cardLabel}>SELECT PLAYERS</Text>
-            <View style={styles.countRow}>
-              <TouchableOpacity
-                testID="qm-2p-btn"
-                style={[
-                  styles.pillBtn,
-                  playerCount === 2 && styles.pillBtnActive,
-                ]}
-                onPress={() => setPlayerCount(2)}
-              >
-                <Text style={styles.pillText}>2 PLAYERS</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                testID="qm-4p-btn"
-                style={[
-                  styles.pillBtn,
-                  playerCount === 4 && styles.pillBtnActive,
-                ]}
-                onPress={() => setPlayerCount(4)}
-              >
-                <Text style={styles.pillText}>4 PLAYERS</Text>
-              </TouchableOpacity>
-            </View>
-
-            <Text style={styles.cardLabel}>GAME MODE</Text>
-            <View style={styles.tiersWrap}>
-              {modes.map(m => {
-                const active = selectedModeId === m.id;
-                const chip = m.timeLimitSeconds
-                  ? `${m.tokensPerPlayer} tokens · ${Math.round(m.timeLimitSeconds / 60)} min`
-                  : `${m.tokensPerPlayer} tokens`;
-                return (
-                  <TouchableOpacity
-                    key={m.id}
-                    testID={`mode-card-${m.id}`}
-                    accessibilityLabel={`Select ${m.name} mode`}
-                    disabled={!m.enabled}
-                    style={[
-                      styles.tierCard,
-                      active && styles.tierCardActive,
-                      !m.enabled && styles.tierCardLocked,
-                    ]}
-                    onPress={() => setSelectedModeId(m.id)}
-                  >
-                    <View style={styles.tierTopRow}>
-                      <Text style={styles.tierName}>{m.name}</Text>
-                      <Text style={styles.tierFee}>
-                        {m.enabled ? chip : 'DISABLED'}
-                      </Text>
-                    </View>
-                    <Text style={styles.tierSub}>{m.description}</Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-
-            <Text style={styles.cardLabel}>SELECT TABLE</Text>
-            {tiersLoading ? (
-              <ActivityIndicator size="small" color="#F5C542" />
-            ) : (
-              <View style={styles.tiersWrap}>
-                {tiers.map(tier => {
-                  const isPaid = tier.entryFee > 0;
-                  const shortCoins = isPaid && userCoins < tier.entryFee;
-                  const locked = isPaid && (!liveTiersEnabled || shortCoins);
-                  const active = selectedTierId === tier.id;
-                  const prizePreview =
-                    playerCount === 2
-                      ? `Winner: ${tier.payouts2p[0] ?? 0}`
-                      : `1st: ${tier.payouts4p[0] ?? 0} • 2nd: ${tier.payouts4p[1] ?? 0}`;
-                  return (
-                    <TouchableOpacity
-                      key={tier.id}
-                      testID={`tier-card-${tier.id}`}
-                      accessibilityLabel={`Select ${tier.name}`}
-                      style={[
-                        styles.tierCard,
-                        active && styles.tierCardActive,
-                        locked && styles.tierCardLocked,
-                      ]}
-                      onPress={() => setSelectedTierId(tier.id)}
-                    >
-                      <View style={styles.tierTopRow}>
-                        <Text style={styles.tierName}>{tier.name}</Text>
-                        <Text style={styles.tierFee}>
-                          {tier.entryFee === 0
-                            ? 'FREE'
-                            : `${tier.entryFee} COINS`}
-                        </Text>
-                      </View>
-                      <Text style={styles.tierSub}>
-                        {tier.entryFee === 0 ? 'XP Only • No Stake' : prizePreview}
-                        {!liveTiersEnabled && isPaid
-                          ? ' • Disabled'
-                          : shortCoins
-                            ? ' • Insufficient Coins'
-                            : ''}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            )}
-
-            <TouchableOpacity
-              testID="find-match-btn"
-              style={[styles.primaryBtn, isBusy && styles.btnDisabled]}
-              disabled={isBusy}
-              onPress={handleFindMatch}
-            >
-              <Text style={styles.primaryBtnText}>
-                {isBusy ? 'STARTING...' : 'FIND MATCH'}
-              </Text>
-            </TouchableOpacity>
-          </View>
-        ) : (
-          <View testID="private-room-setup" style={styles.card}>
-            <Text style={styles.cardLabel}>CREATE PRIVATE ROOM (FREE)</Text>
-            <View style={styles.countRow}>
-              <TouchableOpacity
-                testID="pr-2p-btn"
-                style={[
-                  styles.pillBtn,
-                  playerCount === 2 && styles.pillBtnActive,
-                ]}
-                onPress={() => setPlayerCount(2)}
-              >
-                <Text style={styles.pillText}>2 PLAYERS</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                testID="pr-4p-btn"
-                style={[
-                  styles.pillBtn,
-                  playerCount === 4 && styles.pillBtnActive,
-                ]}
-                onPress={() => setPlayerCount(4)}
-              >
-                <Text style={styles.pillText}>4 PLAYERS</Text>
-              </TouchableOpacity>
-            </View>
-
-            <TouchableOpacity
-              testID="create-room-btn"
-              style={[styles.primaryBtn, isBusy && styles.btnDisabled]}
-              disabled={isBusy}
-              onPress={handleCreateRoom}
-            >
-              <Text style={styles.primaryBtnText}>CREATE ROOM</Text>
-            </TouchableOpacity>
-
-            <View style={styles.divider} />
-
-            <Text style={styles.cardLabel}>JOIN BY ROOM CODE</Text>
-            <TextInput
-              testID="room-code-input"
-              style={styles.codeInput}
-              value={roomCodeInput}
-              onChangeText={t => setRoomCodeInput(t.toUpperCase())}
-              placeholder="ENTER 6-CHAR CODE"
-              placeholderTextColor="#8AA8DB"
-              autoCapitalize="characters"
-              maxLength={6}
+          <RoomLobby
+            room={room}
+            currentUserId={currentUserId}
+            busy={isBusy}
+            target={playerCount}
+            onShare={() => void handleShareCode()}
+            onSize={handleSetRoomPlayers}
+            onKick={handleKick}
+            onReady={handleToggleReady}
+            onStart={handleStartRoom}
+            onLeave={handleLeaveRoom}
+          />
+        ) : isSearching ? null : tab === 'quickMatch' ? (
+          showOnlinePlayers ? (
+            <OnlinePlayersPanel
+              currentUserId={currentUserId}
+              playerCount={playerCount}
+              modeName={selectedMode?.name || 'Classic'}
+              tierName={selectedTier?.name || 'Free Table'}
+              players={onlinePlayers}
+              selectedIds={selectedOpponents}
+              loading={loadingPlayers}
+              busy={isBusy}
+              invite={activeInvite}
+              onToggleSelect={handleToggleOpponent}
+              onRefresh={() => void loadOnlinePlayers()}
+              onConfirm={handleConfirmOpponents}
+              onCancelInvite={() => {
+                if (!activeInvite) return;
+                const invId = activeInvite.inviteId;
+                setActiveInvite(null);
+                void realtimeClient.cancelQuickMatchInvite?.({ inviteId: invId });
+              }}
+              onChangeSetup={() => {
+                setShowOnlinePlayers(false);
+                setSelectedOpponents([]);
+              }}
             />
-            <TouchableOpacity
-              testID="join-room-btn"
-              style={[styles.secondaryBtn, isBusy && styles.btnDisabled]}
-              disabled={isBusy}
-              onPress={handleJoinRoom}
-            >
-              <Text style={styles.secondaryBtnText}>JOIN ROOM</Text>
-            </TouchableOpacity>
-          </View>
+          ) : (
+            <QuickMatchPanel
+              playerCount={playerCount}
+              onPlayerCount={setPlayerCount}
+              modes={modes}
+              selectedModeId={selectedModeId}
+              onMode={setSelectedModeId}
+              tiers={tiers}
+              selectedTierId={selectedTierId}
+              onTier={setSelectedTierId}
+              tiersLoading={tiersLoading}
+              liveTiersEnabled={liveTiersEnabled}
+              userCoins={userCoins}
+              busy={isBusy}
+              onGo={handleFindMatch}
+            />
+          )
+        ) : (
+          <PrivateRoomPanel
+            roomSize={playerCount}
+            onRoomSize={n => {
+              setPlayerCount(n);
+              setUnavailableRoomColors([]);
+              setColorModalMode('create');
+            }}
+            selectedColor={roomColor}
+            onOpenColorModal={() => {
+              setUnavailableRoomColors([]);
+              setColorModalMode('create');
+            }}
+            code={roomCodeInput}
+            onCode={setRoomCodeInput}
+            busy={isBusy}
+            onCreate={() => handleCreateRoom()}
+            onJoin={() => void handleJoinRoom()}
+          />
         )}
       </ScrollView>
 
-      <Modal visible={showEntryConfirm} transparent animationType="fade">
-        <View style={styles.modalBackdrop}>
+      <MatchmakingScreen
+        visible={isSearching || (isBusy && tab === 'quickMatch' && !room)}
+        found={queueState?.state === 'searching' ? queueState.playersFound ?? 1 : 1}
+        needed={queueState?.state === 'searching' ? queueState.playersNeeded ?? playerCount : playerCount}
+        busy={isBusy}
+        onCancel={handleCancelQueue}
+      />
+
+      <Modal
+        visible={showEntryConfirm}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowEntryConfirm(false)}
+      >
+        <View style={styles.backdrop}>
           <View testID="entry-confirm-modal" style={styles.modalCard}>
             <Text style={styles.modalTitle}>CONFIRM ENTRY</Text>
             <Text style={styles.modalText}>
-              {selectedTier?.name} ({playerCount} Players) reserves{' '}
-              {selectedTier?.entryFee ?? 0} coins on queue join. Released if
-              cancelled before start.
+              {selectedTier?.name} ({playerCount} Players) reserves {selectedTier?.entryFee ?? 0} coins on queue join.
+              Released if cancelled before start.
             </Text>
-            <View style={styles.countRow}>
-              <TouchableOpacity
-                style={styles.secondaryBtn}
-                onPress={() => setShowEntryConfirm(false)}
-              >
-                <Text style={styles.secondaryBtnText}>CANCEL</Text>
+            <View style={styles.row}>
+              <TouchableOpacity style={[styles.blueBtn, styles.flex]} onPress={() => setShowEntryConfirm(false)}>
+                <Text style={styles.btnText}>CANCEL</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 testID="confirm-paid-join-btn"
-                style={styles.primaryBtn}
+                style={[styles.goldBtn, styles.flex]}
                 onPress={() => {
                   setShowEntryConfirm(false);
-                  void executeJoinQueue(selectedTierId);
+                  void executeSendQuickInvite();
                 }}
               >
-                <Text style={styles.primaryBtnText}>JOIN</Text>
+                <Text style={styles.goldText}>JOIN</Text>
               </TouchableOpacity>
             </View>
           </View>
         </View>
       </Modal>
 
-      <Modal visible={showLowCoinsModal} transparent animationType="fade">
-        <View style={styles.modalBackdrop}>
+      <Modal
+        visible={showLowCoinsModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowLowCoinsModal(false)}
+      >
+        <View style={styles.backdrop}>
           <View testID="insufficient-coins-modal" style={styles.modalCard}>
             <Text style={styles.modalTitle}>NOT ENOUGH COINS</Text>
             <Text style={styles.modalText}>
-              You need {selectedTier?.entryFee ?? 0} coins for{' '}
-              {selectedTier?.name}. Play Free Practice or earn coins from Daily
-              Rewards, Spin, and Missions.
+              You need {selectedTier?.entryFee ?? 0} coins for {selectedTier?.name}. Play Free Practice or earn coins
+              from Daily Rewards, Spin, and Missions.
             </Text>
             <TouchableOpacity
-              style={styles.primaryBtn}
+              style={styles.goldBtn}
               onPress={() => {
                 setShowLowCoinsModal(false);
                 setSelectedTierId('free');
               }}
             >
-              <Text style={styles.primaryBtnText}>SWITCH TO FREE TABLE</Text>
+              <Text style={styles.goldText}>SWITCH TO FREE TABLE</Text>
             </TouchableOpacity>
           </View>
         </View>
       </Modal>
+
+      <Modal
+        visible={incomingInvite !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!incomingInvite) return;
+          const invId = incomingInvite.inviteId;
+          setIncomingInvite(null);
+          void realtimeClient.respondQuickMatchInvite?.({ inviteId: invId, accept: false });
+        }}
+      >
+        <View style={styles.backdrop}>
+          <View testID="incoming-invite-modal" style={styles.modalCard}>
+            <Text style={styles.modalTitle}>MATCH INVITATION</Text>
+            <Text style={styles.modalText}>
+              {incomingInvite?.hostName} invited you to a {incomingInvite?.players}-player Quick Match ({incomingInvite?.tier === 'free' ? 'Free Table' : incomingInvite?.tier}).
+            </Text>
+            <View style={styles.row}>
+              <TouchableOpacity
+                testID="decline-invite-btn"
+                style={[styles.redBtn, styles.flex]}
+                onPress={() => {
+                  if (!incomingInvite) return;
+                  const invId = incomingInvite.inviteId;
+                  setIncomingInvite(null);
+                  void realtimeClient.respondQuickMatchInvite?.({ inviteId: invId, accept: false });
+                }}
+              >
+                <Text style={styles.btnText}>DECLINE</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                testID="accept-invite-btn"
+                style={[styles.goldBtn, styles.flex]}
+                onPress={() => {
+                  if (!incomingInvite) return;
+                  const invId = incomingInvite.inviteId;
+                  setIncomingInvite(null);
+                  void runLocked(async () => {
+                    const res = await realtimeClient.respondQuickMatchInvite?.({
+                      inviteId: invId,
+                      accept: true,
+                    });
+                    if (res && !res.ok) {
+                      notifyError(mapError(res.code, res.message));
+                    } else if (res?.ok && res.invite?.state === 'pending') {
+                      setActiveInvite(res.invite);
+                      setShowOnlinePlayers(true);
+                    }
+                  });
+                }}
+              >
+                <Text style={styles.goldText}>ACCEPT</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <TokenColorModal
+        visible={colorModalMode !== null}
+        selectedColor={roomColor}
+        unavailableColors={unavailableRoomColors}
+        busy={isBusy}
+        confirmLabel={
+          colorModalMode === 'join' ? 'Confirm & Join' : 'Confirm & Create'
+        }
+        onSelect={setRoomColor}
+        onCancel={() => setColorModalMode(null)}
+        onConfirm={() => {
+          if (!roomColor) return;
+          if (colorModalMode === 'join') {
+            void handleJoinRoom(roomColor);
+          } else {
+            handleCreateRoom(roomColor);
+          }
+        }}
+      />
+
+      <ArcadeBackButton testID="lobby-back-btn" onPress={() => void handleBackPress()} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: '#071E54',
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingTop: 18,
-    paddingBottom: 12,
-    borderBottomWidth: 1.5,
-    borderBottomColor: '#D4AF37',
-    backgroundColor: '#05153D',
-  },
-  backBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 8,
-    borderWidth: 1.5,
-    borderColor: '#D4AF37',
-    backgroundColor: '#0B3F8F',
-  },
-  backBtnText: {
-    color: '#FFE49E',
-    fontWeight: '800',
-    fontSize: 12,
-  },
-  title: {
-    color: '#FFE49E',
-    fontWeight: '900',
-    fontSize: 18,
-    letterSpacing: 1,
-  },
-  headerSpacer: {
-    width: 60,
-  },
-  tabRow: {
-    flexDirection: 'row',
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    gap: 10,
-  },
-  tabBtn: {
-    flex: 1,
-    paddingVertical: 10,
-    borderRadius: 10,
-    borderWidth: 1.5,
-    borderColor: '#1F6FD6',
-    backgroundColor: '#0B3F8F',
-    alignItems: 'center',
-  },
-  tabBtnActive: {
-    borderColor: '#F5C542',
-    backgroundColor: '#124DA8',
-  },
-  tabText: {
-    color: '#FFFFFF',
-    fontWeight: '800',
-    fontSize: 13,
-  },
-  content: {
-    padding: 16,
-    gap: 14,
-  },
-  card: {
-    backgroundColor: '#0B3F8F',
-    borderRadius: 16,
-    borderWidth: 2,
-    borderColor: '#D4AF37',
-    padding: 18,
-    gap: 14,
-  },
-  cardLabel: {
-    color: '#FFE49E',
-    fontWeight: '900',
-    fontSize: 13,
-    letterSpacing: 0.8,
-  },
-  sectionLabel: {
-    color: '#D6E6FF',
-    fontWeight: '700',
-    fontSize: 13,
-  },
-  countRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  pillBtn: {
-    flex: 1,
-    paddingVertical: 10,
-    borderRadius: 10,
-    borderWidth: 1.5,
-    borderColor: '#2B6FC9',
-    backgroundColor: '#072C68',
-    alignItems: 'center',
-  },
-  pillBtnActive: {
-    borderColor: '#F5C542',
-    backgroundColor: '#1B5AC2',
-  },
-  pillText: {
-    color: '#FFFFFF',
-    fontWeight: '800',
-    fontSize: 13,
-  },
-  primaryBtn: {
-    backgroundColor: '#F5C542',
-    borderRadius: 12,
-    paddingVertical: 13,
-    alignItems: 'center',
-    borderWidth: 1.5,
-    borderColor: '#FFF0B8',
-  },
-  primaryBtnText: {
-    color: '#071E54',
-    fontWeight: '900',
-    fontSize: 15,
-    letterSpacing: 0.8,
-  },
-  secondaryBtn: {
-    backgroundColor: '#1452B3',
-    borderRadius: 12,
-    paddingVertical: 12,
-    alignItems: 'center',
-    borderWidth: 1.5,
-    borderColor: '#D4AF37',
-  },
-  secondaryBtnText: {
-    color: '#FFE49E',
-    fontWeight: '900',
-    fontSize: 14,
-  },
-  dangerBtn: {
-    backgroundColor: '#8E1825',
-    borderRadius: 12,
-    paddingVertical: 12,
-    alignItems: 'center',
-    borderWidth: 1.5,
-    borderColor: '#E57373',
-  },
-  dangerBtnText: {
-    color: '#FFFFFF',
-    fontWeight: '900',
-    fontSize: 14,
-  },
-  btnDisabled: {
-    opacity: 0.55,
-  },
-  codeInput: {
-    backgroundColor: '#052256',
-    borderRadius: 10,
-    borderWidth: 1.5,
-    borderColor: '#2B6FC9',
-    color: '#FFFFFF',
-    fontWeight: '900',
-    fontSize: 18,
-    letterSpacing: 3,
-    textAlign: 'center',
-    paddingVertical: 12,
-  },
-  divider: {
-    height: 1,
-    backgroundColor: 'rgba(212, 175, 55, 0.35)',
-    marginVertical: 4,
-  },
-  searchingTitle: {
-    color: '#FFE49E',
-    fontWeight: '900',
-    fontSize: 16,
-    textAlign: 'center',
-    marginTop: 6,
-  },
-  statusSubText: {
-    color: '#D6E6FF',
-    fontWeight: '700',
-    fontSize: 13,
-    textAlign: 'center',
-  },
-  roomHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  roomCodeText: {
-    color: '#FFFFFF',
-    fontWeight: '900',
-    fontSize: 28,
-    letterSpacing: 4,
-    marginTop: 2,
-  },
-  smallGoldBtn: {
-    backgroundColor: '#F5C542',
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 8,
-  },
-  smallGoldBtnText: {
-    color: '#071E54',
-    fontWeight: '900',
-    fontSize: 12,
-  },
-  playersList: {
-    gap: 8,
-  },
-  playerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#072C68',
-    borderRadius: 10,
-    padding: 10,
-    gap: 10,
-    borderWidth: 1,
-    borderColor: '#1F6FD6',
-  },
-  colorDot: {
-    width: 16,
-    height: 16,
-    borderRadius: 8,
-    borderWidth: 1.5,
-    borderColor: '#FFFFFF',
-  },
-  playerMeta: {
-    flex: 1,
-  },
-  playerName: {
-    color: '#FFFFFF',
-    fontWeight: '800',
-    fontSize: 14,
-  },
-  playerSub: {
-    color: '#B8D0F5',
-    fontWeight: '700',
-    fontSize: 11,
-    marginTop: 2,
-  },
-  kickBtn: {
-    backgroundColor: '#8E1825',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 6,
-  },
-  kickBtnText: {
-    color: '#FFFFFF',
-    fontWeight: '800',
-    fontSize: 11,
-  },
-  actionsStack: {
-    gap: 10,
-    marginTop: 4,
-  },
-  matchedBanner: {
-    backgroundColor: '#125B3A',
-    borderRadius: 10,
-    borderWidth: 1.5,
-    borderColor: '#4ADE80',
-    padding: 12,
-    gap: 4,
-  },
-  matchedTitle: {
-    color: '#DCFCE7',
-    fontWeight: '900',
-    fontSize: 14,
-  },
-  matchedSub: {
-    color: '#BBF7D0',
-    fontWeight: '600',
-    fontSize: 12,
-  },
-  errorBanner: {
-    backgroundColor: '#69131D',
-    borderRadius: 10,
-    borderWidth: 1.5,
-    borderColor: '#F87171',
-    padding: 12,
-  },
-  errorText: {
-    color: '#FEE2E2',
-    fontWeight: '700',
-    fontSize: 13,
-  },
-  infoBanner: {
-    backgroundColor: '#0C4663',
-    borderRadius: 10,
-    borderWidth: 1.5,
-    borderColor: '#38BDF8',
-    padding: 12,
-  },
-  infoText: {
-    color: '#E0F2FE',
-    fontWeight: '700',
-    fontSize: 13,
-  },
-  tiersWrap: {
-    gap: 8,
-  },
-  tierCard: {
-    backgroundColor: '#072C68',
-    borderRadius: 10,
-    borderWidth: 1.5,
-    borderColor: '#2B6FC9',
-    padding: 10,
-  },
-  tierCardActive: {
-    borderColor: '#F5C542',
-    backgroundColor: '#1452B3',
-  },
-  tierCardLocked: {
-    opacity: 0.72,
-  },
-  tierTopRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  tierName: {
-    color: '#FFFFFF',
-    fontWeight: '800',
-    fontSize: 14,
-  },
-  tierFee: {
-    color: '#F5C542',
-    fontWeight: '900',
-    fontSize: 13,
-  },
-  tierSub: {
-    color: '#B8D0F5',
-    fontWeight: '600',
-    fontSize: 11,
-    marginTop: 3,
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(2, 10, 28, 0.78)',
-    justifyContent: 'center',
-    padding: 20,
-  },
-  modalCard: {
-    backgroundColor: '#0B3F8F',
-    borderRadius: 16,
-    borderWidth: 2,
-    borderColor: '#F5C542',
-    padding: 18,
-    gap: 12,
-  },
-  modalTitle: {
-    color: '#FFE49E',
-    fontWeight: '900',
-    fontSize: 16,
-    textAlign: 'center',
-  },
-  modalText: {
-    color: '#E0F2FE',
-    fontWeight: '600',
-    fontSize: 13,
-    textAlign: 'center',
-  },
+  root: { flex: 1, backgroundColor: '#040F2D' },
+  bgWrap: { ...StyleSheet.absoluteFill, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
+  bgShade: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(3,10,28,0.6)' },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingBottom: 8 },
+  title: { flex: 1, color: '#FFFFFF', fontFamily: FONTS.display, fontSize: 20 },
+  tournamentBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, borderWidth: 1.5, borderColor: '#FFC21A', borderRadius: 999, paddingHorizontal: 11, paddingVertical: 6, backgroundColor: 'rgba(6,22,56,0.85)' },
+  crown: { width: 15, height: 14 },
+  tournamentText: { color: '#FFE26A', fontFamily: FONTS.bold, fontSize: 11 },
+  tabWrap: { paddingHorizontal: 16, paddingTop: 10, alignItems: 'center' },
+  tabRow: { width: '100%', maxWidth: 520, flexDirection: 'row', gap: 6, padding: 4, borderRadius: 16, borderWidth: 1.5, borderColor: 'rgba(186,220,255,0.25)', backgroundColor: 'rgba(5,18,52,0.86)' },
+  tabPill: { position: 'absolute', top: 4, bottom: 4, left: 4, borderRadius: 12, borderWidth: 1.5, borderColor: '#FFC21A', backgroundColor: '#1449A8' },
+  tabBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 10 },
+  tabText: { color: '#FFFFFF', fontFamily: FONTS.bold, fontSize: 12.5 },
+  content: { paddingTop: 14, paddingBottom: 96, gap: 14 },
+  flex: { flex: 1 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  goldBtn: { backgroundColor: '#FFC21A', borderRadius: 14, borderWidth: 1.5, borderColor: '#FFE26A', paddingVertical: 13, alignItems: 'center' },
+  goldText: { color: '#061638', fontFamily: FONTS.display, fontSize: 15 },
+  blueBtn: { backgroundColor: '#1452B3', borderRadius: 12, borderWidth: 1.5, borderColor: '#D4AF37', paddingVertical: 12, alignItems: 'center' },
+  redBtn: { backgroundColor: '#8E1825', borderRadius: 12, borderWidth: 1.5, borderColor: '#E57373', paddingVertical: 12, alignItems: 'center' },
+  btnText: { color: '#FFFFFF', fontFamily: FONTS.bold, fontSize: 13 },
+  backdrop: { flex: 1, justifyContent: 'center', padding: 20, backgroundColor: 'rgba(2,10,28,0.78)' },
+  modalCard: { gap: 12, padding: 18, borderRadius: 16, borderWidth: 2, borderColor: '#F5C542', backgroundColor: '#0B3F8F' },
+  modalTitle: { color: '#FFE49E', fontFamily: FONTS.display, fontSize: 16, textAlign: 'center' },
+  modalText: { color: '#E0F2FE', fontFamily: FONTS.medium, fontSize: 13, textAlign: 'center' },
 });

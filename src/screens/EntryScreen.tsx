@@ -169,7 +169,7 @@ export default function EntryScreen({
               )}
 
               <Text style={styles.onlineNote}>
-                Note: Play Online signs you into your Ludo Arena account.
+                Note: Play Online signs you into your Ludo Dice account.
                 Real-time online multiplayer rooms are coming in a future
                 update.
               </Text>

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  BackHandler,
   ScrollView,
   StyleSheet,
   Switch,
@@ -74,6 +75,14 @@ export default function FriendsScreen({
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      onBack();
+      return true;
+    });
+    return () => sub.remove();
+  }, [onBack]);
 
   const handleSendRequest = async () => {
     const code = playerCode.trim().toUpperCase();
@@ -172,7 +181,13 @@ export default function FriendsScreen({
   return (
     <View style={styles.root}>
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backBtn} onPress={onBack}>
+        <TouchableOpacity
+          testID="friends-back-btn"
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+          style={styles.backBtn}
+          onPress={onBack}
+        >
           <Text style={styles.backText}>BACK</Text>
         </TouchableOpacity>
         <Text style={styles.title}>FRIENDS & SOCIAL</Text>

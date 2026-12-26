@@ -54,7 +54,7 @@ export default function LevelUpOverlay({
   }, [opacityAnim, reducedMotion, scaleAnim, visible]);
 
   return (
-    <Modal visible={visible} transparent animationType="none">
+    <Modal visible={visible} transparent statusBarTranslucent animationType="none">
       <View style={styles.backdrop}>
         <Animated.View
           testID="level-up-overlay-card"

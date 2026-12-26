@@ -1,12 +1,16 @@
-
 import React from 'react';
 import {
+  Image,
   Modal,
   Pressable,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
+import { FONTS } from '../theme/typography';
+
+const LUDO_LOGO = require('../assets/ludoLogo.png');
 
 type ExitConfirmationModalProps = {
   visible: boolean;
@@ -17,17 +21,19 @@ type ExitConfirmationModalProps = {
   subtitle?: string;
   cancelText?: string;
   confirmText?: string;
+  busy?: boolean;
 };
 
 export default function ExitConfirmationModal({
   visible,
   onCancel,
   onConfirm,
-  title = 'Exit Ludo King?',
+  title = 'Exit Ludo Dice?',
   message = 'Are you sure you want to leave the game?',
   subtitle = 'Your next victory is just one game away!',
   cancelText = 'Stay',
   confirmText = 'Exit Game',
+  busy = false,
 }: ExitConfirmationModalProps) {
   return (
     <Modal
@@ -35,11 +41,12 @@ export default function ExitConfirmationModal({
       transparent
       animationType="fade"
       statusBarTranslucent
-      onRequestClose={onCancel}
+      onRequestClose={busy ? undefined : onCancel}
     >
       <View style={styles.overlay}>
         <Pressable
           style={StyleSheet.absoluteFill}
+          disabled={busy}
           onPress={onCancel}
           accessibilityLabel="Close exit confirmation"
         />
@@ -48,8 +55,31 @@ export default function ExitConfirmationModal({
           style={styles.modalCard}
           accessibilityRole="none"
         >
+          <Svg
+            width="100%"
+            height="100%"
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            style={StyleSheet.absoluteFill}
+          >
+            <Defs>
+              <LinearGradient id="arenaModalBg" x1="0.5" y1="0" x2="0.5" y2="1">
+                <Stop offset="0" stopColor="#0D2F7A" />
+                <Stop offset="0.52" stopColor="#071C4E" />
+                <Stop offset="1" stopColor="#041030" />
+              </LinearGradient>
+            </Defs>
+            <Rect x="0" y="0" width="100" height="100" fill="url(#arenaModalBg)" />
+          </Svg>
+
+          <View style={styles.topAccentBar} />
+
           <View style={styles.iconContainer}>
-            <Text style={styles.icon}>🎮</Text>
+            <Image
+              source={LUDO_LOGO}
+              resizeMode="contain"
+              style={styles.logoImage}
+            />
           </View>
 
           <Text style={styles.title}>{title}</Text>
@@ -58,11 +88,15 @@ export default function ExitConfirmationModal({
 
           {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
 
+          <View style={styles.divider} />
+
           <View style={styles.buttonRow}>
             <Pressable
+              disabled={busy}
               style={({ pressed }) => [
                 styles.stayButton,
-                pressed && styles.buttonPressed,
+                pressed && !busy && styles.buttonPressed,
+                busy && { opacity: 0.55 },
               ]}
               onPress={onCancel}
               accessibilityRole="button"
@@ -72,15 +106,19 @@ export default function ExitConfirmationModal({
             </Pressable>
 
             <Pressable
+              disabled={busy}
               style={({ pressed }) => [
                 styles.exitButton,
-                pressed && styles.buttonPressed,
+                pressed && !busy && styles.buttonPressed,
+                busy && { opacity: 0.55 },
               ]}
               onPress={onConfirm}
               accessibilityRole="button"
               accessibilityLabel={confirmText}
             >
-              <Text style={styles.exitButtonText}>{confirmText}</Text>
+              <Text style={styles.exitButtonText}>
+                {busy ? 'Exiting…' : confirmText}
+              </Text>
             </Pressable>
           </View>
         </View>
@@ -92,70 +130,97 @@ export default function ExitConfirmationModal({
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(5, 3, 15, 0.78)',
+    backgroundColor: 'rgba(3, 10, 28, 0.82)',
     justifyContent: 'center',
     alignItems: 'center',
-    paddingHorizontal: 26,
+    paddingHorizontal: 24,
   },
 
   modalCard: {
     width: '100%',
     maxWidth: 360,
-    backgroundColor: '#1C1731',
-    borderRadius: 26,
-    borderWidth: 1,
-    borderColor: '#59436F',
+    backgroundColor: '#071C4E',
+    borderRadius: 24,
+    borderWidth: 2,
+    borderColor: '#FFC21A',
     paddingHorizontal: 22,
-    paddingTop: 28,
+    paddingTop: 26,
     paddingBottom: 22,
     alignItems: 'center',
+    overflow: 'hidden',
 
-    elevation: 20,
+    elevation: 24,
     shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.35,
-    shadowRadius: 20,
+    shadowOffset: { width: 0, height: 14 },
+    shadowOpacity: 0.45,
+    shadowRadius: 22,
+  },
+
+  topAccentBar: {
+    position: 'absolute',
+    top: 0,
+    left: 28,
+    right: 28,
+    height: 3,
+    borderBottomLeftRadius: 4,
+    borderBottomRightRadius: 4,
+    backgroundColor: '#FFE26A',
+    opacity: 0.85,
   },
 
   iconContainer: {
-    width: 68,
-    height: 68,
-    borderRadius: 22,
-    backgroundColor: '#302544',
-    borderWidth: 1,
-    borderColor: '#66503E',
+    width: 72,
+    height: 72,
+    borderRadius: 20,
+    backgroundColor: 'rgba(6, 22, 56, 0.9)',
+    borderWidth: 1.5,
+    borderColor: '#FFC21A',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 18,
+    marginBottom: 16,
+    padding: 6,
   },
 
-  icon: {
-    fontSize: 34,
+  logoImage: {
+    width: '100%',
+    height: '100%',
   },
 
   title: {
-    color: '#FFFFFF',
-    fontSize: 23,
-    fontWeight: '900',
+    color: '#FFE26A',
+    fontSize: 22,
+    fontFamily: FONTS.heading,
     textAlign: 'center',
-    letterSpacing: 0.3,
+    letterSpacing: 0.4,
+    textShadowColor: 'rgba(0, 0, 0, 0.45)',
+    textShadowOffset: { width: 0, height: 2 },
+    textShadowRadius: 4,
   },
 
   message: {
-    color: '#E2DCEC',
+    color: '#E8F0FF',
     fontSize: 14,
-    lineHeight: 22,
+    fontFamily: FONTS.semibold,
+    lineHeight: 21,
     textAlign: 'center',
-    marginTop: 12,
+    marginTop: 10,
   },
 
   subtitle: {
-    color: '#B6A9CC',
+    color: '#93C5FD',
     fontSize: 12,
-    lineHeight: 19,
+    fontFamily: FONTS.medium,
+    lineHeight: 18,
     textAlign: 'center',
     marginTop: 6,
-    marginBottom: 25,
+  },
+
+  divider: {
+    width: '100%',
+    height: 1,
+    backgroundColor: 'rgba(255, 194, 26, 0.28)',
+    marginTop: 18,
+    marginBottom: 18,
   },
 
   buttonRow: {
@@ -166,38 +231,44 @@ const styles = StyleSheet.create({
 
   stayButton: {
     flex: 1,
-    minHeight: 50,
-    borderRadius: 15,
-    backgroundColor: '#302844',
-    borderWidth: 1,
-    borderColor: '#57496D',
+    minHeight: 48,
+    borderRadius: 14,
+    backgroundColor: '#0B2B72',
+    borderWidth: 1.5,
+    borderColor: '#3B82F6',
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: 10,
   },
 
   stayButtonText: {
     color: '#FFFFFF',
     fontSize: 14,
-    fontWeight: '800',
+    fontFamily: FONTS.button,
+    letterSpacing: 0.2,
   },
 
   exitButton: {
     flex: 1,
-    minHeight: 50,
-    borderRadius: 15,
-    backgroundColor: '#F5C66B',
+    minHeight: 48,
+    borderRadius: 14,
+    backgroundColor: '#FFC21A',
+    borderWidth: 1.5,
+    borderColor: '#FFE26A',
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: 10,
   },
 
   exitButtonText: {
-    color: '#21162A',
+    color: '#061638',
     fontSize: 14,
-    fontWeight: '900',
+    fontFamily: FONTS.button,
+    letterSpacing: 0.2,
   },
 
   buttonPressed: {
-    opacity: 0.75,
+    opacity: 0.82,
     transform: [{ scale: 0.98 }],
   },
 });

@@ -101,3 +101,15 @@ export async function fetchModesConfig(): Promise<{ modes: GameModeConfig[] }> {
   );
   return res.data;
 }
+
+export type LiveStatsResponse = {
+  onlinePlayers: number;
+};
+
+export async function fetchLiveStats(): Promise<LiveStatsResponse> {
+  const res = await apiRequest<ApiEnvelope<LiveStatsResponse>>(
+    '/v1/config/live-stats',
+    { method: 'GET' },
+  );
+  return res.data;
+}

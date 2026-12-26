@@ -30,7 +30,7 @@ import { Crown, Pawn, TrophyIcon } from '../components/LudoArt';
 import { GameMode, PColor } from '../game/gameLogic';
 import { getMatchPerformanceRating } from '../game/matchResults';
 
-const BACKGROUND = require('../assets/backgroundImage.webp');
+const BACKGROUND = require('../assets/background.png');
 
 /* =====================================================================
    CONSTANTS
@@ -1589,7 +1589,26 @@ export default function WinnerScreen({
 
   return (
     <View style={styles.root}>
-      <Image source={BACKGROUND} resizeMode="cover" style={StyleSheet.absoluteFill} />
+      <View
+        pointerEvents="none"
+        style={[
+          StyleSheet.absoluteFill,
+          {
+            overflow: 'hidden',
+            alignItems: 'center',
+            justifyContent: 'center',
+          },
+        ]}
+      >
+        <Image
+          source={BACKGROUND}
+          resizeMode="cover"
+          style={{
+            width: Math.max(W, H * (756 / 1344)),
+            height: Math.max(H, W * (1344 / 756)),
+          }}
+        />
+      </View>
       <View pointerEvents="none" style={styles.bgOverlay} />
 
       <Backdrop W={W} H={H} reducedMotion={reducedMotion} />
@@ -1955,6 +1974,7 @@ const styles = StyleSheet.create({
   root: {
     ...StyleSheet.absoluteFill,
     backgroundColor: '#020B27',
+    overflow: 'hidden',
     zIndex: 999,
   },
   bgOverlay: {
