@@ -29,7 +29,10 @@ import WalletHistoryScreen from './WalletHistoryScreen';
 import { realtimeClient, type MatchStartEvent } from '../services/realtimeClient';
 import { fetchFriends } from '../services/socialApi';
 import { fetchLiveStats } from '../services/walletApi';
+import { useSettings } from '../services/settingsStorage';
+import { startHomeMusic, stopHomeMusic } from '../utils/soundEffects';
 import ExitConfirmationModal from '../components/ExitConfirmationModal';
+import GameStartIntro from '../components/GameStartIntro';
 import LoginRequiredModal from '../components/LoginRequiredModal';
 import OnlineErrorBoundary from '../components/OnlineErrorBoundary';
 import AccountActions from '../components/home/AccountActions';
@@ -142,6 +145,11 @@ export default function HomeScreen({
   const [exitedMatchIds, setExitedMatchIds] = useState<string[]>([]);
   const [selectedPlayers, setSelectedPlayers] = useState<2 | 4>(4);
   const [selectedColor, setSelectedColor] = useState<PlayerColor>('green');
+  const [showGameStartIntro, setShowGameStartIntro] = useState(false);
+  const lastIntroMatchIdRef = useRef<string | null>(null);
+  const handleGameIntroComplete = useCallback(() => {
+    setShowGameStartIntro(false);
+  }, []);
   const [showExitModal, setShowExitModal] = useState(false);
   const [showLogoutModal, setShowLogoutModal] = useState(false);
   const [loginPromptState, setLoginPromptState] = useState<{
@@ -157,6 +165,40 @@ export default function HomeScreen({
   const [onlineFriendsCount, setOnlineFriendsCount] = useState<number | null>(
     null,
   );
+  const { settings } = useSettings(accessToken);
+  const [isAppActive, setIsAppActive] = useState(
+    () =>
+      AppState.currentState !== 'background' &&
+      AppState.currentState !== 'inactive',
+  );
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', nextState => {
+      setIsAppActive(
+        nextState !== 'background' && nextState !== 'inactive',
+      );
+    });
+    return () => {
+      sub.remove();
+    };
+  }, []);
+
+  const shouldPlayHomeMusic =
+    currentScreen === 'home' && settings.musicEnabled && isAppActive;
+
+  useEffect(() => {
+    if (shouldPlayHomeMusic) {
+      startHomeMusic(true);
+    } else {
+      stopHomeMusic();
+    }
+  }, [shouldPlayHomeMusic]);
+
+  useEffect(() => {
+    return () => {
+      stopHomeMusic();
+    };
+  }, []);
   const prevScreenRef = useRef<string>('home');
 
   const isAuthenticated = Boolean(accessToken && user);
@@ -210,6 +252,10 @@ export default function HomeScreen({
         return;
       }
       setActiveOnlineMatch(prev => prev ?? evt);
+      if (lastIntroMatchIdRef.current !== evt.matchId) {
+        lastIntroMatchIdRef.current = evt.matchId;
+        setShowGameStartIntro(true);
+      }
       setCurrentScreen('onlineGame');
     });
     const sub = AppState.addEventListener('change', nextState => {
@@ -391,7 +437,9 @@ export default function HomeScreen({
       setIsLoggingOut(true);
       await onLogout();
     } catch (error) {
-      console.error('Logout failed:', error);
+      if (__DEV__) {
+        console.error('Logout failed:', error);
+      }
 
       Alert.alert(
         'Logout',
@@ -547,16 +595,26 @@ export default function HomeScreen({
                 );
               }
               setActiveOnlineMatch(null);
+              setShowGameStartIntro(false);
+              lastIntroMatchIdRef.current = null;
               setCurrentScreen('home');
               void onRefreshUser?.();
             }}
             onRematch={() => {
               setActiveOnlineMatch(null);
+              setShowGameStartIntro(false);
+              lastIntroMatchIdRef.current = null;
               setCurrentScreen('onlineQuickMatch');
               void onRefreshUser?.();
             }}
           />
         </OnlineErrorBoundary>
+        {showGameStartIntro && (
+          <GameStartIntro
+            soundEnabled={settings.soundEnabled}
+            onComplete={handleGameIntroComplete}
+          />
+        )}
       </>
     );
   }
@@ -585,6 +643,10 @@ export default function HomeScreen({
           onMatchStart={match => {
             setExitedMatchIds(prev => prev.filter(id => id !== match.matchId));
             setActiveOnlineMatch(match);
+            if (lastIntroMatchIdRef.current !== match.matchId) {
+              lastIntroMatchIdRef.current = match.matchId;
+              setShowGameStartIntro(true);
+            }
             setCurrentScreen('onlineGame');
           }}
         />
@@ -605,6 +667,7 @@ export default function HomeScreen({
             setSelectedMode(mode);
             setSelectedPlayers(count);
             setSelectedColor(color);
+            setShowGameStartIntro(true);
             setCurrentScreen('game');
           }}
         />
@@ -628,9 +691,21 @@ export default function HomeScreen({
           mode={selectedMode}
           players={selectedPlayers}
           humanColor={selectedColor}
-          onBack={() => setCurrentScreen('playerSelection')}
-          onHome={() => setCurrentScreen('home')}
+          onBack={() => {
+            setShowGameStartIntro(false);
+            setCurrentScreen('playerSelection');
+          }}
+          onHome={() => {
+            setShowGameStartIntro(false);
+            setCurrentScreen('home');
+          }}
         />
+        {showGameStartIntro && (
+          <GameStartIntro
+            soundEnabled={settings.soundEnabled}
+            onComplete={handleGameIntroComplete}
+          />
+        )}
 
         <ExitConfirmationModal
           visible={showExitModal}

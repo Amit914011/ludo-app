@@ -540,10 +540,12 @@ export default function App() {
         try {
           await logoutUserRequest(tokenToLogout);
         } catch (error) {
-          console.warn(
-            'Backend logout request failed:',
-            error instanceof Error ? error.message : error,
-          );
+          if (__DEV__) {
+            console.warn(
+              'Backend logout request failed:',
+              error instanceof Error ? error.message : error,
+            );
+          }
         }
       }
     } catch {

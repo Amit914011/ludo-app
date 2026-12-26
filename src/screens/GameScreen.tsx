@@ -16,6 +16,13 @@ import {
 import { SafeAreaInsetsContext, SafeAreaView } from 'react-native-safe-area-context';
 const FallbackInsetsContext = createContext<{ top?: number; bottom?: number; left?: number; right?: number } | null>(null);
 import { FONTS } from '../theme/typography';
+import { useSettings } from '../services/settingsStorage';
+import {
+  playDiceRollSound,
+  playGameplaySfx,
+  stopDiceRollSound,
+  stopGameplaySfx,
+} from '../utils/soundEffects';
 import BoardFinishCelebration, {
   type BoardFinishEvent,
 } from '../components/BoardFinishCelebration';
@@ -23,7 +30,11 @@ import TokenFinishBurst, {
   type TokenFinishEvent,
 } from '../components/TokenFinishBurst';
 import ExitConfirmationModal from '../components/ExitConfirmationModal';
-import { DEFAULT_DICE_FACE, DICE_SPIN_MS } from '../components/Dice';
+import {
+  DEFAULT_DICE_FACE,
+  DICE_LAND_MS,
+  DICE_SPIN_MS,
+} from '../components/Dice';
 import LudoBoard from '../components/LudoBoard';
 import PlayerPanel from '../components/PlayerPanel';
 import BoardToken, {
@@ -45,6 +56,7 @@ import {
   HOME_ORIGIN,
   initTokens,
   isGameOver,
+  isSafeAt,
   PColor,
   Phase,
   recordFinishedPlayer,
@@ -115,6 +127,7 @@ export default function GameScreen({
 }: Props) {
   const { width, height } = useWindowDimensions();
   const rawInsets = useContext(SafeAreaInsetsContext ?? FallbackInsetsContext);
+  const { settings } = useSettings();
   const insets = {
     top: rawInsets?.top ?? 0,
     bottom: rawInsets?.bottom ?? 0,
@@ -170,6 +183,9 @@ export default function GameScreen({
   const movingKey = useRef<string | null>(null);
   const anims = useRef<Record<string, TokenAnim>>({});
   const tokenBurstIdRef = useRef(0);
+  const diceSoundStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
 
   const stopAllTokenAnimations = useCallback(() => {
     moveEpochRef.current += 1;
@@ -211,14 +227,14 @@ export default function GameScreen({
   );
 
   const requestLeaveMatch = useCallback(() => {
+    playGameplaySfx('ui', settings.soundEnabled);
     if (phase === 'over') {
+      stopGameplaySfx();
       onBack();
       return;
     }
-    if (!showExitConfirm) {
-      setShowExitConfirm(true);
-    }
-  }, [phase, showExitConfirm, onBack]);
+    setShowExitConfirm(true);
+  }, [phase, onBack, settings.soundEnabled]);
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener(
@@ -244,6 +260,12 @@ export default function GameScreen({
     mounted.current = true;
     return () => {
       mounted.current = false;
+      if (diceSoundStopTimerRef.current) {
+        clearTimeout(diceSoundStopTimerRef.current);
+        diceSoundStopTimerRef.current = null;
+      }
+      stopDiceRollSound();
+      stopGameplaySfx();
       stopAllTokenAnimations();
     };
   }, [stopAllTokenAnimations]);
@@ -405,6 +427,7 @@ export default function GameScreen({
     )
       return;
     rollLock.current = true;
+    playDiceRollSound(settings.soundEnabled);
     const epoch = moveEpochRef.current;
     const color = currentColor;
     batch(() => {
@@ -425,6 +448,7 @@ export default function GameScreen({
       }
       value = v;
     } catch {
+      stopDiceRollSound();
       rollLock.current = false;
       if (mounted.current && epoch === moveEpochRef.current) {
         batch(() => {
@@ -439,6 +463,7 @@ export default function GameScreen({
       return;
     }
     if (!mounted.current || epoch !== moveEpochRef.current) {
+      stopDiceRollSound();
       rollLock.current = false;
       return;
     }
@@ -449,6 +474,13 @@ export default function GameScreen({
       setLastDice(prev => ({ ...prev, [color]: value }));
       setRolling(false);
     });
+    if (diceSoundStopTimerRef.current) {
+      clearTimeout(diceSoundStopTimerRef.current);
+    }
+    diceSoundStopTimerRef.current = setTimeout(() => {
+      diceSoundStopTimerRef.current = null;
+      stopDiceRollSound();
+    }, DICE_LAND_MS);
 
     await wait(SETTLE_WAIT);
     if (!mounted.current || epoch !== moveEpochRef.current) {
@@ -596,6 +628,10 @@ export default function GameScreen({
     });
     movingKey.current = key;
 
+    if (cur === 0 && stepPositions.length === 1) {
+      playGameplaySfx('pile_move', settings.soundEnabled);
+    }
+
     const animOk = await animateTokenPath(
       key,
       color,
@@ -624,6 +660,7 @@ export default function GameScreen({
     const captureResult = resolveCapture(nt, color, np, activeColors);
     const captured = captureResult.captured;
     if (captured) {
+      playGameplaySfx('collide', settings.soundEnabled);
       nt = captureResult.tokens;
       setTokens(nt);
       await wait(450);
@@ -631,6 +668,8 @@ export default function GameScreen({
         moveLock.current = false;
         return;
       }
+    } else if (np !== cur && isSafeAt(color, np)) {
+      playGameplaySfx('safe_spot', settings.soundEnabled);
     }
 
     const reachedHome = np === 57;
@@ -644,6 +683,7 @@ export default function GameScreen({
     moveLock.current = false;
 
     if (isGameOver(newWinners, n)) {
+      playGameplaySfx('cheer', settings.soundEnabled);
       clearFinishToast();
       clearTokenBursts();
       setPhase('over');
@@ -655,6 +695,9 @@ export default function GameScreen({
       showFinishAnnouncement(color, newWinners.length, nameOf(color));
     } else if (tokenJustFinished && !finished) {
       enqueueTokenBurst(color, i);
+    }
+    if (tokenJustFinished) {
+      playGameplaySfx('home_win', settings.soundEnabled);
     }
 
     const extra = hasExtraTurn(finished, d, captured, reachedHome);
@@ -1076,8 +1119,13 @@ export default function GameScreen({
 
         <ExitConfirmationModal
           visible={showExitConfirm}
-          onCancel={() => setShowExitConfirm(false)}
+          onCancel={() => {
+            playGameplaySfx('ui', settings.soundEnabled);
+            setShowExitConfirm(false);
+          }}
           onConfirm={() => {
+            playGameplaySfx('ui', settings.soundEnabled);
+            stopGameplaySfx();
             setShowExitConfirm(false);
             onBack();
           }}

@@ -7,7 +7,7 @@ import com.facebook.react.uimanager.ViewManager
 
 class VoiceAudioPackage : ReactPackage {
   override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> =
-    listOf(VoiceAudioModule(reactContext))
+    listOf(VoiceAudioModule(reactContext), SoundEffectsModule(reactContext))
 
   override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> =
     emptyList()

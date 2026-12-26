@@ -53,9 +53,27 @@ type VoiceAudioNativeModule = {
 };
 
 const MAX_ICE_RESTART_ATTEMPTS = 2;
+const ENABLE_VOICE_DEBUG_LOGS = false;
+
+function disableVerboseWebRtcLogs() {
+  if (ENABLE_VOICE_DEBUG_LOGS) return;
+  try {
+    const dbg = require('debug') as {
+      enable?: (ns: string) => void;
+      disable?: () => void;
+    };
+    if (typeof dbg?.enable === 'function') {
+      dbg.enable('-rn-webrtc:*');
+    } else if (typeof dbg?.disable === 'function') {
+      dbg.disable();
+    }
+  } catch {
+    // ignore if debug package is not resolvable
+  }
+}
 
 function voiceLog(event: string, details?: Record<string, unknown>) {
-  if (typeof __DEV__ !== 'undefined' && __DEV__) {
+  if (ENABLE_VOICE_DEBUG_LOGS && typeof __DEV__ !== 'undefined' && __DEV__) {
     if (details) {
       console.log(`[TeamVoice] ${event}`, details);
     } else {
@@ -69,7 +87,7 @@ function voiceWarn(
   err?: unknown,
   details?: Record<string, unknown>,
 ) {
-  if (typeof __DEV__ !== 'undefined' && __DEV__) {
+  if (ENABLE_VOICE_DEBUG_LOGS && typeof __DEV__ !== 'undefined' && __DEV__) {
     const msg = err instanceof Error ? err.message : String(err ?? '');
     console.warn(`[TeamVoice] ${event}`, { ...(details || {}), error: msg });
   }
@@ -77,6 +95,7 @@ function voiceWarn(
 
 function loadWebRtc(): WebRtcModule | null {
   try {
+    disableVerboseWebRtcLogs();
     const mod = require('react-native-webrtc') as Partial<WebRtcModule>;
     if (
       typeof mod?.RTCPeerConnection === 'function' &&

@@ -15,7 +15,7 @@ import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { useToast } from '../components/ArenaToast';
 import ConnectionLostModal from '../components/ConnectionLostModal';
 import ExitConfirmationModal from '../components/ExitConfirmationModal';
-import { DICE_LAND_MS } from '../components/Dice';
+import { DICE_LAND_MS, DICE_SPIN_MS } from '../components/Dice';
 import { useReducedMotion } from '../components/HomeAnimations';
 import LudoBoard from '../components/LudoBoard';
 import OnlineReferencePanel from '../components/OnlineReferencePanel';
@@ -31,7 +31,7 @@ import TokenFinishBurst, {
 } from '../components/TokenFinishBurst';
 import LevelUpOverlay from '../components/LevelUpOverlay';
 import WinnerScreen from './WinnerScreen';
-import { ORDER, PColor, tokenXY } from '../game/gameLogic';
+import { isSafeAt, ORDER, PColor, tokenXY } from '../game/gameLogic';
 import { GOLD } from '../game/ludoTheme';
 import { FONTS } from '../theme/typography';
 import { getUserProfileRequest, type AuthUser } from '../services/serviceApi';
@@ -61,6 +61,12 @@ import {
   normalizeMoveEvent,
 } from '../utils/realtimeValidation';
 import { safeVibrate } from '../utils/safeVibrate';
+import {
+  playDiceRollSound,
+  playGameplaySfx,
+  stopDiceRollSound,
+  stopGameplaySfx,
+} from '../utils/soundEffects';
 
 export type OnlineGameScreenProps = {
   initialMatch: MatchStartEvent;
@@ -70,7 +76,7 @@ export type OnlineGameScreenProps = {
   onRematch?: () => void;
 };
 
-const ROLL_MS = 380;
+const ROLL_MS = DICE_SPIN_MS;
 const NO_MOVE_HOLD_MS = 1000;
 const CONNECTION_POPUP_GRACE_MS = 2500;
 const RECONNECT_WAIT_TIMEOUT_MS = 5000;
@@ -108,6 +114,7 @@ function useTurnDice(activeColor: PColor, initialValue: number) {
   }, [clear]);
   const complete = useCallback(() => {
     clear();
+    stopDiceRollSound();
     roll.current.on = false;
     const extraHold = holdAfterRef.current;
     holdAfterRef.current = 0;
@@ -141,6 +148,7 @@ function useTurnDice(activeColor: PColor, initialValue: number) {
       // Fallback unlock if Dice3D is mocked or unmounted before onRollComplete fires
       timer.current = setTimeout(() => {
         if (roll.current.id === expectedId) {
+          stopDiceRollSound();
           holdAfterRef.current = 0;
           setHeld(null);
         }
@@ -154,12 +162,19 @@ function useTurnDice(activeColor: PColor, initialValue: number) {
   }, []);
   const cancel = useCallback(() => {
     clear();
+    stopDiceRollSound();
     roll.current.on = false;
     roll.current.id += 1;
     holdAfterRef.current = 0;
     setHeld(null);
   }, [clear]);
-  useEffect(() => clear, [clear]);
+  useEffect(
+    () => () => {
+      clear();
+      stopDiceRollSound();
+    },
+    [clear],
+  );
 
   return useMemo(
     () => ({
@@ -321,6 +336,8 @@ export default function OnlineGameScreen({
   const lastDiceRollSeqRef = useRef(0);
   const lastMoveSeqRef = useRef(0);
   const pendingRankingRef = useRef<MatchRankingEntry[] | null>(null);
+  const victorySoundPlayedRef = useRef<string | null>(null);
+  const soundEnabledRef = useRef(true);
   const isTokenMovingRef = useRef(false);
   const animatingTokenRef = useRef<string | null>(null);
   const activeStepAnimRef = useRef<Animated.CompositeAnimation | null>(null);
@@ -674,7 +691,30 @@ export default function OnlineGameScreen({
       lastMoveSeqRef.current = evt.seq;
 
       const triggerFinishIfNeeded = () => {
+        const isMatchEnding = Boolean(
+          pendingRankingRef.current && pendingRankingRef.current.length > 0,
+        );
+        if (evt.captured) {
+          playGameplaySfx(
+            'collide',
+            soundEnabledRef.current,
+            `${initialMatch.matchId}:move:${evt.seq}:collide`,
+          );
+        } else if (evt.to !== evt.from && isSafeAt(evt.color, evt.to)) {
+          playGameplaySfx(
+            'safe_spot',
+            soundEnabledRef.current,
+            `${initialMatch.matchId}:move:${evt.seq}:safe`,
+          );
+        }
         if (evt.to === 57) {
+          if (!isMatchEnding) {
+            playGameplaySfx(
+              'home_win',
+              soundEnabledRef.current,
+              `${initialMatch.matchId}:move:${evt.seq}:home`,
+            );
+          }
           setTokenFinishEvt({
             id: evt.seq,
             color: evt.color,
@@ -687,6 +727,14 @@ export default function OnlineGameScreen({
           setRanking(r);
         }
       };
+
+      if (evt.from === 0 && evt.steps && evt.steps.length === 1) {
+        playGameplaySfx(
+          'pile_move',
+          soundEnabledRef.current,
+          `${initialMatch.matchId}:move:${evt.seq}:yard`,
+        );
+      }
 
       if (evt.steps && evt.steps.length > 0) {
         const key = `${evt.color}-${evt.tokenIndex}`;
@@ -925,6 +973,7 @@ export default function OnlineGameScreen({
     actionLockRef.current = true;
     setIsPending(true);
     dice.start(myColor);
+    playDiceRollSound(settings.soundEnabled);
     hideToast();
     try {
       const res = await realtimeClient.rollMatchDice({
@@ -932,6 +981,7 @@ export default function OnlineGameScreen({
         turnId,
       });
       if (!res.ok) {
+        stopDiceRollSound();
         diceCancel();
         notifyError(res.message);
         if (res.code === 'STALE_TURN') {
@@ -950,6 +1000,9 @@ export default function OnlineGameScreen({
         dice.finish(res.value, myColor, isNoMovePass ? NO_MOVE_HOLD_MS : 0);
         applySeqUpdate(res.seq, res.state, res.turnId);
       }
+    } catch {
+      stopDiceRollSound();
+      diceCancel();
     } finally {
       actionLockRef.current = false;
       setIsPending(false);
@@ -1163,6 +1216,28 @@ export default function OnlineGameScreen({
   };
 
   const { settings } = useSettings(accessToken);
+  soundEnabledRef.current = settings.soundEnabled;
+
+  useEffect(() => {
+    if (
+      ranking &&
+      ranking.length > 0 &&
+      victorySoundPlayedRef.current !== initialMatch.matchId
+    ) {
+      victorySoundPlayedRef.current = initialMatch.matchId;
+      playGameplaySfx(
+        'cheer',
+        soundEnabledRef.current,
+        `${initialMatch.matchId}:cheer`,
+      );
+    }
+  }, [initialMatch.matchId, ranking]);
+
+  useEffect(() => {
+    return () => {
+      stopGameplaySfx();
+    };
+  }, []);
 
   if (ranking && ranking.length > 0) {
     return (
@@ -1418,7 +1493,11 @@ export default function OnlineGameScreen({
           <TouchableOpacity
             testID="online-abandoned-home-btn"
             style={styles.rollBtn}
-            onPress={onExit}
+            onPress={() => {
+              playGameplaySfx('ui', soundEnabledRef.current);
+              stopGameplaySfx();
+              onExit();
+            }}
           >
             <Text style={styles.rollBtnText}>BACK TO HOME</Text>
           </TouchableOpacity>
@@ -1529,16 +1608,26 @@ export default function OnlineGameScreen({
         confirmText="Exit Match"
         busy={isExiting}
         onCancel={() => {
-          if (!isExiting) setShowExitModal(false);
+          if (!isExiting) {
+            playGameplaySfx('ui', soundEnabledRef.current);
+            setShowExitModal(false);
+          }
         }}
-        onConfirm={() => void confirmLeave()}
+        onConfirm={() => {
+          playGameplaySfx('ui', soundEnabledRef.current);
+          stopGameplaySfx();
+          void confirmLeave();
+        }}
       />
 
       <ConnectionLostModal
         visible={showConnectionPopup && !ranking}
         reconnecting={isReconnecting}
         errorMessage={reconnectError}
-        onReconnect={() => void handleManualReconnect()}
+        onReconnect={() => {
+          playGameplaySfx('ui', soundEnabledRef.current);
+          void handleManualReconnect();
+        }}
       />
     </View>
   );

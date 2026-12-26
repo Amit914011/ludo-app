@@ -533,4 +533,219 @@ describe('Home Screen 4-Card Navigation Flow', () => {
       });
     }
   }, 30000);
+
+  test('HomeScreen starts looping home music on entry, stops when leaving, restarts on return, and avoids duplicate playback', async () => {
+    const { NativeModules, Platform } = require('react-native');
+    const {
+      resetDiceRollSoundDebounceForTests,
+      startHomeMusic,
+      stopHomeMusic,
+    } = require('../src/utils/soundEffects');
+
+    Platform.OS = 'android';
+    const startMock = jest.fn().mockResolvedValue(true);
+    const stopMock = jest.fn();
+    NativeModules.SoundEffectsModule = {
+      startHomeMusic: startMock,
+      stopHomeMusic: stopMock,
+    };
+    resetDiceRollSoundDebounceForTests();
+
+    // Helper unit checks: disabled setting stops music, active guard avoids duplicates
+    expect(startHomeMusic(false)).toBe(false);
+    expect(stopMock).toHaveBeenCalledTimes(1);
+    expect(startHomeMusic(true)).toBe(true);
+    expect(startHomeMusic(true)).toBe(true);
+    expect(startMock).toHaveBeenCalledTimes(1);
+    stopHomeMusic();
+    expect(stopMock).toHaveBeenCalledTimes(2);
+
+    startMock.mockClear();
+    stopMock.mockClear();
+    resetDiceRollSoundDebounceForTests();
+
+    let renderer!: ReactTestRenderer.ReactTestRenderer;
+    await ReactTestRenderer.act(async () => {
+      renderer = ReactTestRenderer.create(
+        <HomeScreen user={null} onLogout={jest.fn()} />,
+      );
+    });
+    await flushMicrotasks();
+
+    // Starts on HomeScreen entry
+    expect(startMock).toHaveBeenCalledTimes(1);
+
+    // Rerendering HomeScreen does not trigger duplicate playback
+    await ReactTestRenderer.act(async () => {
+      renderer.update(<HomeScreen user={null} onLogout={jest.fn()} />);
+    });
+    expect(startMock).toHaveBeenCalledTimes(1);
+
+    // Navigating away from HomeScreen (to PlayerSelectionScreen) stops music
+    const computerCard = renderer.root.findAllByType(GameModeCard)[0];
+    await ReactTestRenderer.act(async () => {
+      computerCard.props.onPress();
+    });
+    expect(stopMock).toHaveBeenCalledTimes(1);
+
+    // Returning to HomeScreen restarts music
+    const selectionScreen = renderer.root.findByType(PlayerSelectionScreen);
+    await ReactTestRenderer.act(async () => {
+      selectionScreen.props.onBack();
+    });
+    expect(startMock).toHaveBeenCalledTimes(2);
+
+    // Unmounting HomeScreen stops music
+    await ReactTestRenderer.act(async () => {
+      renderer.unmount();
+    });
+    expect(stopMock).toHaveBeenCalledTimes(2);
+  });
+
+  test('GameStartIntro renders start.png with rotating beams, plays game_start once, and transitions to Offline & Online playboards', async () => {
+    const { NativeModules, Platform, StyleSheet } = require('react-native');
+    const GameStartIntro = require('../src/components/GameStartIntro').default;
+    const { GAME_START_INTRO_MS } = require('../src/components/GameStartIntro');
+    const { resetDiceRollSoundDebounceForTests } = require('../src/utils/soundEffects');
+
+    Platform.OS = 'android';
+    const playGameStartMock = jest.fn().mockResolvedValue(true);
+    const stopGameStartMock = jest.fn();
+    NativeModules.SoundEffectsModule = {
+      playGameStart: playGameStartMock,
+      stopGameStart: stopGameStartMock,
+      startHomeMusic: jest.fn().mockResolvedValue(true),
+      stopHomeMusic: jest.fn(),
+    };
+    resetDiceRollSoundDebounceForTests();
+
+    // 1. Standalone GameStartIntro: muted does not play sound, still completes
+    const onDoneMuted = jest.fn();
+    let introRenderer!: ReactTestRenderer.ReactTestRenderer;
+    await ReactTestRenderer.act(async () => {
+      introRenderer = ReactTestRenderer.create(
+        <GameStartIntro soundEnabled={false} onComplete={onDoneMuted} />,
+      );
+    });
+    const introNode = introRenderer.root.findByProps({ testID: 'game-start-intro' });
+    expect(introNode.props.pointerEvents).toBe('auto');
+    expect(
+      StyleSheet.flatten(introNode.props.style).backgroundColor,
+    ).toBe('transparent');
+    expect(introRenderer.root.findByProps({ testID: 'game-start-logo' })).toBeTruthy();
+    expect(introRenderer.root.findByProps({ testID: 'game-start-beams' })).toBeTruthy();
+    expect(playGameStartMock).not.toHaveBeenCalled();
+    await ReactTestRenderer.act(async () => {
+      jest.advanceTimersByTime(GAME_START_INTRO_MS);
+    });
+    expect(onDoneMuted).toHaveBeenCalledTimes(1);
+    await ReactTestRenderer.act(async () => {
+      introRenderer.unmount();
+    });
+
+    // 2. Offline HomeScreen -> PlayerSelectionScreen -> GameStartIntro -> GameScreen
+    resetDiceRollSoundDebounceForTests();
+    let renderer!: ReactTestRenderer.ReactTestRenderer;
+    await ReactTestRenderer.act(async () => {
+      renderer = ReactTestRenderer.create(
+        <HomeScreen user={null} onLogout={jest.fn()} />,
+      );
+    });
+    await flushMicrotasks();
+
+    const computerCard = renderer.root.findAllByType(GameModeCard)[0];
+    await ReactTestRenderer.act(async () => {
+      computerCard.props.onPress();
+    });
+    const selection = renderer.root.findByType(PlayerSelectionScreen);
+    await ReactTestRenderer.act(async () => {
+      selection.props.onStart('computer', 2, 'green');
+    });
+
+    expect(renderer.root.findByProps({ testID: 'game-start-intro' })).toBeTruthy();
+    expect(renderer.root.findByType(GameScreen)).toBeTruthy();
+    expect(playGameStartMock).toHaveBeenCalledTimes(1);
+
+    // Rerendering while intro is visible does not replay sound
+    await ReactTestRenderer.act(async () => {
+      renderer.update(<HomeScreen user={null} onLogout={jest.fn()} />);
+    });
+    expect(playGameStartMock).toHaveBeenCalledTimes(1);
+
+    await ReactTestRenderer.act(async () => {
+      jest.advanceTimersByTime(GAME_START_INTRO_MS);
+    });
+    expect(renderer.root.findAllByProps({ testID: 'game-start-intro' })).toHaveLength(0);
+
+    await ReactTestRenderer.act(async () => {
+      renderer.unmount();
+    });
+
+    // 3. Online HomeScreen -> OnlineLobbyScreen -> GameStartIntro -> OnlineGameScreen
+    resetDiceRollSoundDebounceForTests();
+    playGameStartMock.mockClear();
+    const onlineUser = {
+      id: 'u1',
+      username: 'alice',
+      displayName: 'Alice',
+      playerId: 'LA-1',
+      avatar: 'default',
+      level: 1,
+      coins: 500,
+    };
+    await ReactTestRenderer.act(async () => {
+      renderer = ReactTestRenderer.create(
+        <HomeScreen
+          user={onlineUser}
+          entryMode="online"
+          accessToken="tok-1"
+          onLogout={jest.fn()}
+        />,
+      );
+    });
+    await flushMicrotasks();
+
+    const onlineCard = renderer.root.findAllByType(GameModeCard)[2];
+    await ReactTestRenderer.act(async () => {
+      onlineCard.props.onPress();
+    });
+    const lobby = renderer.root.findByType(OnlineLobbyScreen);
+    await ReactTestRenderer.act(async () => {
+      lobby.props.onMatchStart({
+        matchId: 'match-intro-1',
+        seat: 0,
+        color: 'red',
+        rulesetId: 'classic@1',
+        seq: 1,
+        turnId: 'turn-1',
+        turnDeadline: Date.now() + 30000,
+        players: [
+          { userId: 'u1', displayName: 'Alice', playerId: 'LA-1', seat: 0, color: 'red', connected: true },
+          { userId: 'u2', displayName: 'Bob', playerId: 'LA-2', seat: 1, color: 'yellow', connected: true },
+        ],
+        state: {
+          activeColors: ['red', 'yellow'],
+          tokens: { red: [0, 0, 0, 0], green: [0, 0, 0, 0], yellow: [0, 0, 0, 0], blue: [0, 0, 0, 0] },
+          turnIdx: 0,
+          phase: 'roll',
+          dice: null,
+          validMoves: [],
+          sixes: 0,
+          winners: [],
+        },
+      });
+    });
+
+    expect(renderer.root.findByProps({ testID: 'game-start-intro' })).toBeTruthy();
+    expect(playGameStartMock).toHaveBeenCalledTimes(1);
+
+    await ReactTestRenderer.act(async () => {
+      jest.advanceTimersByTime(GAME_START_INTRO_MS);
+    });
+    expect(renderer.root.findAllByProps({ testID: 'game-start-intro' })).toHaveLength(0);
+
+    await ReactTestRenderer.act(async () => {
+      renderer.unmount();
+    });
+  });
 });

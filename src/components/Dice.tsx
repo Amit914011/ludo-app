@@ -2,8 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import Svg, { Ellipse, Path, Polygon } from 'react-native-svg';
 import { PColor } from '../game/gameLogic';
 
-export const DICE_SPIN_MS = 1200;
-export const DICE_LAND_MS = 750;
+export const DICE_SPIN_MS = 650;
+export const DICE_LAND_MS = 450;
+export const DICE_TOTAL_MS = DICE_SPIN_MS + DICE_LAND_MS;
 export const DICE_TILE = 62;
 export const DICE_BORDER = 3;
 export const DICE_SVG = 92;
@@ -229,6 +230,15 @@ export const Dice3D = React.memo(function Dice3D({
       raf.current = requestAnimationFrame(t => loopRef.current(t));
     }
   };
+
+  useEffect(() => {
+    return () => {
+      if (raf.current != null) {
+        cancelAnimationFrame(raf.current);
+        raf.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (rolling) {

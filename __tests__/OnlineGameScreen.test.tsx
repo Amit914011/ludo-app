@@ -14,14 +14,19 @@ import {
 jest.setTimeout(30000);
 
 jest.mock('../src/components/LudoBoard', () => 'LudoBoard');
-jest.mock('../src/components/Dice', () => ({
-  __esModule: true,
-  default: 'Dice3D',
-  Dice3D: 'Dice3D',
-  DICE_BORDER: 3,
-  DICE_SVG: 44,
-  DICE_TILE: 50,
-}));
+jest.mock('../src/components/Dice', () => {
+  const actual = jest.requireActual('../src/components/Dice');
+  return {
+    __esModule: true,
+    default: 'Dice3D',
+    Dice3D: 'Dice3D',
+    DICE_BORDER: 3,
+    DICE_SVG: 44,
+    DICE_TILE: 50,
+    DICE_SPIN_MS: actual.DICE_SPIN_MS,
+    DICE_LAND_MS: actual.DICE_LAND_MS,
+  };
+});
 jest.mock('../src/components/Token', () => ({
   __esModule: true,
   default: 'BoardToken',
@@ -639,5 +644,239 @@ describe('OnlineGameScreen', () => {
     Object.values(mockClient.__listeners).forEach(set => {
       expect(set.size).toBe(0);
     });
+  });
+
+  test('plays dice-roll sound on local online roll without replaying on remote dice events or reconnects', async () => {
+    const { NativeModules, Platform } = require('react-native');
+    const { DICE_LAND_MS, DICE_SPIN_MS } = require('../src/components/Dice');
+    const { resetDiceRollSoundDebounceForTests } = require('../src/utils/soundEffects');
+    expect(DICE_SPIN_MS + DICE_LAND_MS).toBe(1100);
+    Platform.OS = 'android';
+    const onlinePlayMock = jest.fn().mockResolvedValue(true);
+    const onlineStopMock = jest.fn();
+    NativeModules.SoundEffectsModule = {
+      playDiceRoll: onlinePlayMock,
+      stopDiceRoll: onlineStopMock,
+    };
+    resetDiceRollSoundDebounceForTests();
+
+    (mockClient.getState as jest.Mock).mockReturnValue('connected');
+    (mockClient.rollMatchDice as jest.Mock).mockReset();
+    (mockClient.rollMatchDice as jest.Mock).mockResolvedValueOnce({
+      ok: true,
+      matchId: 'match-1',
+      seq: 2,
+      value: 4,
+      legalMoves: [0],
+      turnId: 'turn-1',
+      state: { ...baseMatch.state, phase: 'move', dice: 4, validMoves: [0] },
+    });
+
+    let renderer!: ReactTestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = ReactTestRenderer.create(
+        <OnlineGameScreen
+          initialMatch={baseMatch}
+          currentUserId="u1"
+          onExit={jest.fn()}
+        />,
+      );
+    });
+
+    // Local roll starts sound immediately at 0% once per valid roll
+    await act(async () => {
+      renderer.root.findByProps({ testID: 'online-roll-btn' }).props.onPress();
+    });
+    expect(onlinePlayMock).toHaveBeenCalledTimes(1);
+
+    // Remote dice event and reconnect resync do NOT replay local sound
+    await act(async () => {
+      mockClient.__listeners.diceListeners.forEach(fn =>
+        fn({
+          matchId: 'match-1',
+          seq: 3,
+          userId: 'u2',
+          color: 'yellow',
+          value: 5,
+          legalMoves: [0],
+          turnId: 'turn-2',
+          state: { ...baseMatch.state, turnIdx: 1, phase: 'move', dice: 5, validMoves: [0] },
+        }),
+      );
+      mockClient.__listeners.connListeners.forEach(fn => fn('connected'));
+    });
+    expect(onlinePlayMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      renderer.unmount();
+    });
+    expect(onlineStopMock).toHaveBeenCalled();
+  });
+
+  test('plays authoritative Online gameplay SFX for yard exit, safe spot, capture, home finish, and victory without duplicates or reconnect replay', async () => {
+    const { Animated, NativeModules, Platform } = require('react-native');
+    const { resetDiceRollSoundDebounceForTests } = require('../src/utils/soundEffects');
+
+    Platform.OS = 'android';
+    const playSfxMock = jest.fn().mockResolvedValue(true);
+    const stopGameplaySfxMock = jest.fn();
+    NativeModules.SoundEffectsModule = {
+      playSfx: playSfxMock,
+      stopAllGameplaySfx: stopGameplaySfxMock,
+    };
+    resetDiceRollSoundDebounceForTests();
+
+    let renderer!: ReactTestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = ReactTestRenderer.create(
+        <OnlineGameScreen
+          initialMatch={baseMatch}
+          currentUserId="u1"
+          onExit={jest.fn()}
+        />,
+      );
+    });
+
+    // 1. Yard exit (seq 2): plays pile_move once; duplicate seq 2 is ignored
+    await act(async () => {
+      const evtYard = {
+        matchId: 'match-1',
+        seq: 2,
+        userId: 'u1',
+        color: 'red',
+        tokenIndex: 0,
+        from: 0,
+        to: 1,
+        steps: [],
+        captured: false,
+        state: { ...baseMatch.state, tokens: { ...baseMatch.state.tokens, red: [1, 0, 0, 0] } },
+      };
+      // note: steps: [1] triggers yard exit
+      mockClient.__listeners.moveListeners.forEach(fn =>
+        fn({ ...evtYard, steps: [1] }),
+      );
+      mockClient.__listeners.moveListeners.forEach(fn =>
+        fn({ ...evtYard, steps: [1] }),
+      );
+    });
+    expect(playSfxMock.mock.calls.filter((c: unknown[]) => c[0] === 'pile_move')).toHaveLength(1);
+
+    const seqSpy = jest.spyOn(Animated, 'sequence').mockImplementation(
+      () =>
+        ({
+          start: (cb?: (res: { finished: boolean }) => void) => {
+            setTimeout(() => cb?.({ finished: true }), 0);
+          },
+          stop: jest.fn(),
+          reset: jest.fn(),
+          _isUsingNativeDriver: () => true,
+        }) as unknown as typeof Animated.CompositeAnimation,
+    );
+    const flushAnim = () => {
+      jest.advanceTimersByTime(50);
+    };
+
+    // 2. Passing over safe spot (1->10, red trackIndex(9)=8 is safe, to=10 is NOT safe): no safe_spot
+    await act(async () => {
+      mockClient.__listeners.moveListeners.forEach(fn =>
+        fn({
+          matchId: 'match-1',
+          seq: 3,
+          userId: 'u1',
+          color: 'red',
+          tokenIndex: 0,
+          from: 7,
+          to: 10,
+          steps: [8, 9, 10],
+          captured: false,
+          state: { ...baseMatch.state, tokens: { ...baseMatch.state.tokens, red: [10, 0, 0, 0] } },
+        }),
+      );
+      flushAnim();
+    });
+    expect(playSfxMock.mock.calls.filter((c: unknown[]) => c[0] === 'safe_spot')).toHaveLength(0);
+
+    // 3. Landing on safe spot (red to=9 -> trackIndex 8): plays safe_spot once
+    await act(async () => {
+      mockClient.__listeners.moveListeners.forEach(fn =>
+        fn({
+          matchId: 'match-1',
+          seq: 4,
+          userId: 'u2',
+          color: 'red',
+          tokenIndex: 1,
+          from: 5,
+          to: 9,
+          steps: [6, 7, 8, 9],
+          captured: false,
+          state: { ...baseMatch.state, tokens: { ...baseMatch.state.tokens, red: [10, 9, 0, 0] } },
+        }),
+      );
+      flushAnim();
+    });
+    expect(playSfxMock.mock.calls.filter((c: unknown[]) => c[0] === 'safe_spot')).toHaveLength(1);
+
+    // 4. Confirmed capture (seq 5): plays collide once
+    await act(async () => {
+      mockClient.__listeners.moveListeners.forEach(fn =>
+        fn({
+          matchId: 'match-1',
+          seq: 5,
+          userId: 'u1',
+          color: 'red',
+          tokenIndex: 0,
+          from: 10,
+          to: 12,
+          steps: [11, 12],
+          captured: true,
+          state: { ...baseMatch.state, tokens: { ...baseMatch.state.tokens, red: [12, 9, 0, 0] } },
+        }),
+      );
+      flushAnim();
+    });
+    expect(playSfxMock.mock.calls.filter((c: unknown[]) => c[0] === 'collide')).toHaveLength(1);
+
+    // 5. Token home finish (seq 6, not match ending): plays home_win once
+    await act(async () => {
+      mockClient.__listeners.moveListeners.forEach(fn =>
+        fn({
+          matchId: 'match-1',
+          seq: 6,
+          userId: 'u1',
+          color: 'red',
+          tokenIndex: 0,
+          from: 54,
+          to: 57,
+          steps: [55, 56, 57],
+          captured: false,
+          state: { ...baseMatch.state, tokens: { ...baseMatch.state.tokens, red: [57, 9, 0, 0] } },
+        }),
+      );
+      flushAnim();
+    });
+    expect(playSfxMock.mock.calls.filter((c: unknown[]) => c[0] === 'home_win')).toHaveLength(1);
+
+    // 6. Match victory (match:finished): plays cheer once; reconnect/resync does NOT replay cheer
+    await act(async () => {
+      mockClient.__listeners.finishListeners.forEach(fn =>
+        fn({
+          matchId: 'match-1',
+          seq: 7,
+          ranking: [
+            { rank: 1, color: 'red', userId: 'u1', displayName: 'Alice', playerId: 'LA-1' },
+            { rank: 2, color: 'yellow', userId: 'u2', displayName: 'Bob', playerId: 'LA-2' },
+          ],
+          rewards: [],
+        }),
+      );
+      mockClient.__listeners.connListeners.forEach(fn => fn('connected'));
+    });
+    expect(playSfxMock.mock.calls.filter((c: unknown[]) => c[0] === 'cheer')).toHaveLength(1);
+
+    seqSpy.mockRestore();
+    await act(async () => {
+      renderer.unmount();
+    });
+    expect(stopGameplaySfxMock).toHaveBeenCalled();
   });
 });
