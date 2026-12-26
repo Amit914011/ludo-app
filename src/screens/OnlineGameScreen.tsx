@@ -13,12 +13,14 @@ import {
 } from 'react-native';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { useToast } from '../components/ArenaToast';
+import ConnectionLostModal from '../components/ConnectionLostModal';
 import ExitConfirmationModal from '../components/ExitConfirmationModal';
 import { DICE_LAND_MS } from '../components/Dice';
 import { useReducedMotion } from '../components/HomeAnimations';
 import LudoBoard from '../components/LudoBoard';
 import OnlineReferencePanel from '../components/OnlineReferencePanel';
 import TeamCommsPanel from '../components/TeamCommsPanel';
+import type { VoiceMicStatus } from '../services/teamVoiceSession';
 import {
   BoardToken,
   type TokenAnim,
@@ -70,6 +72,8 @@ export type OnlineGameScreenProps = {
 
 const ROLL_MS = 380;
 const NO_MOVE_HOLD_MS = 1000;
+const CONNECTION_POPUP_GRACE_MS = 2500;
+const RECONNECT_WAIT_TIMEOUT_MS = 5000;
 const SLOTS: PColor[] = ['green', 'yellow', 'blue', 'red']; // clockwise from top-left
 
 function useTurnDice(activeColor: PColor, initialValue: number) {
@@ -191,6 +195,16 @@ export default function OnlineGameScreen({
     }),
     [rawInsets?.top, rawInsets?.bottom, rawInsets?.left, rawInsets?.right],
   );
+  const [voiceStatuses, setVoiceStatuses] = useState<
+    Record<string, VoiceMicStatus>
+  >({});
+  const toggleMicRef = useRef<(() => void) | null>(null);
+  const registerVoiceToggle = useCallback((fn: () => void) => {
+    toggleMicRef.current = fn;
+  }, []);
+  const handleToggleLocalMic = useCallback(() => {
+    toggleMicRef.current?.();
+  }, []);
   const isLandscape = width > height;
   const availW = Math.max(240, width - insets.left - insets.right - 20);
   const availH = Math.max(360, height - insets.top - insets.bottom - 16);
@@ -263,6 +277,13 @@ export default function OnlineGameScreen({
   const [connState, setConnState] = useState<RealtimeConnectionState>(() =>
     realtimeClient.getState?.() ?? 'connected',
   );
+  const [showConnectionPopup, setShowConnectionPopup] = useState(false);
+  const [isReconnecting, setIsReconnecting] = useState(false);
+  const [reconnectError, setReconnectError] = useState<string | null>(null);
+  const connGraceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reconnectWaitCleanupRef = useRef<(() => void) | null>(null);
+  const reconnectLockRef = useRef(false);
+  const mountedRef = useRef(true);
   const snapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { showToast, hideToast } = useToast();
   const [isPending, setIsPending] = useState(false);
@@ -532,18 +553,71 @@ export default function OnlineGameScreen({
 
   // AppState foreground resync + connection state recovery
   useEffect(() => {
+    mountedRef.current = true;
+    const clearGraceTimer = () => {
+      if (connGraceTimerRef.current) {
+        clearTimeout(connGraceTimerRef.current);
+        connGraceTimerRef.current = null;
+      }
+    };
+
+    const scheduleLostPopup = () => {
+      if (ranking || AppState.currentState === 'background') return;
+      if (connGraceTimerRef.current || showConnectionPopup) return;
+      connGraceTimerRef.current = setTimeout(() => {
+        connGraceTimerRef.current = null;
+        if (!mountedRef.current || ranking) return;
+        if (AppState.currentState === 'background') return;
+        const cur = realtimeClient.getState();
+        if (cur === 'disconnected' || cur === 'error') {
+          setShowConnectionPopup(true);
+        }
+      }, CONNECTION_POPUP_GRACE_MS);
+    };
+
     const offConn = realtimeClient.onConnectionStateChange?.(next => {
+      if (!mountedRef.current) return;
       setConnState(next);
-      if (next === 'connected' && !ranking) {
-        void realtimeClient.resyncMatch({
-          matchId: initialMatch.matchId,
-          lastSeq: seqRef.current,
-        });
+      if (next === 'connected') {
+        clearGraceTimer();
+        if (!ranking) {
+          void realtimeClient
+            .resyncMatch({
+              matchId: initialMatch.matchId,
+              lastSeq: seqRef.current,
+            })
+            .then(res => {
+              if (!mountedRef.current) return;
+              if (res?.ok) {
+                applySeqUpdate(res.seq, res.state, res.turnId);
+                setPlayers(res.players);
+                if (res.ranking) {
+                  setRanking(res.ranking);
+                }
+                setShowConnectionPopup(false);
+                setReconnectError(null);
+              }
+            })
+            .catch(() => {});
+        } else {
+          setShowConnectionPopup(false);
+          setReconnectError(null);
+        }
+      } else if (next === 'disconnected' || next === 'error') {
+        scheduleLostPopup();
       }
     });
 
     const appSub = AppState.addEventListener('change', nextState => {
-      if (nextState === 'active' && !ranking) {
+      if (nextState !== 'active') {
+        clearGraceTimer();
+        return;
+      }
+      if (!ranking) {
+        const cur = realtimeClient.getState();
+        if (cur === 'disconnected' || cur === 'error') {
+          scheduleLostPopup();
+        }
         void realtimeClient.resyncMatch({
           matchId: initialMatch.matchId,
           lastSeq: seqRef.current,
@@ -552,10 +626,14 @@ export default function OnlineGameScreen({
     });
 
     return () => {
+      mountedRef.current = false;
+      clearGraceTimer();
+      reconnectWaitCleanupRef.current?.();
+      reconnectWaitCleanupRef.current = null;
       offConn?.();
       appSub.remove();
     };
-  }, [initialMatch.matchId, ranking]);
+  }, [applySeqUpdate, initialMatch.matchId, ranking, showConnectionPopup]);
 
   useEffect(() => {
     const offDice = realtimeClient.onMatchDiceRolled(rawEvt => {
@@ -960,6 +1038,85 @@ export default function OnlineGameScreen({
     }
   };
 
+  const handleManualReconnect = async () => {
+    if (reconnectLockRef.current || isReconnecting) return;
+    reconnectLockRef.current = true;
+    setIsReconnecting(true);
+    setReconnectError(null);
+    hideToast();
+
+    try {
+      if (realtimeClient.getState() !== 'connected') {
+        realtimeClient.reconnect?.();
+        const connected = await new Promise<boolean>(resolve => {
+          if (realtimeClient.getState() === 'connected') {
+            resolve(true);
+            return;
+          }
+          let done = false;
+          let timer: ReturnType<typeof setTimeout> | null = null;
+          let offConn: (() => void) | undefined;
+
+          const finish = (ok: boolean) => {
+            if (done) return;
+            done = true;
+            if (timer) clearTimeout(timer);
+            offConn?.();
+            reconnectWaitCleanupRef.current = null;
+            resolve(ok);
+          };
+
+          reconnectWaitCleanupRef.current = () => finish(false);
+          offConn = realtimeClient.onConnectionStateChange?.(state => {
+            if (state === 'connected') {
+              finish(true);
+            } else if (state === 'error') {
+              finish(false);
+            }
+          });
+          timer = setTimeout(() => {
+            finish(realtimeClient.getState() === 'connected');
+          }, RECONNECT_WAIT_TIMEOUT_MS);
+        });
+
+        if (!mountedRef.current) return;
+        if (!connected) {
+          setReconnectError('Unable to reach game server. Please try again.');
+          return;
+        }
+      }
+
+      const res = await realtimeClient.resyncMatch({
+        matchId: initialMatch.matchId,
+        lastSeq: seqRef.current,
+      });
+      if (!mountedRef.current) return;
+      if (!res || !res.ok) {
+        setReconnectError(
+          res?.message || 'Unable to restore match state. Please try again.',
+        );
+        return;
+      }
+
+      applySeqUpdate(res.seq, res.state, res.turnId);
+      setPlayers(res.players);
+      if (res.ranking) {
+        setRanking(res.ranking);
+      }
+      setShowConnectionPopup(false);
+      setReconnectError(null);
+    } catch {
+      if (mountedRef.current) {
+        setReconnectError('Reconnection failed. Please try again.');
+      }
+    } finally {
+      reconnectLockRef.current = false;
+      if (mountedRef.current) {
+        setIsReconnecting(false);
+      }
+    }
+  };
+
   const confirmLeave = async () => {
     if (exitLockRef.current || isExiting) return;
     exitLockRef.current = true;
@@ -1120,6 +1277,12 @@ export default function OnlineGameScreen({
         onRollComplete={dice.complete}
         finishRank={finishRank}
         statusLabel={statusLabel}
+        voiceStatus={
+          active && player && !player.left
+            ? (voiceStatuses[player.userId] ?? 'disconnected')
+            : undefined
+        }
+        onToggleMic={isSelf ? handleToggleLocalMic : undefined}
         arrowAnim={arrowAnim}
         panelWidth={panelWidth}
       />
@@ -1279,6 +1442,8 @@ export default function OnlineGameScreen({
         currentUserId={currentUserId}
         isTeamMode={players.length >= 2}
         players={players}
+        onVoiceStatusesChange={setVoiceStatuses}
+        onRegisterVoiceToggle={registerVoiceToggle}
       />
     </View>
   );
@@ -1367,6 +1532,13 @@ export default function OnlineGameScreen({
           if (!isExiting) setShowExitModal(false);
         }}
         onConfirm={() => void confirmLeave()}
+      />
+
+      <ConnectionLostModal
+        visible={showConnectionPopup && !ranking}
+        reconnecting={isReconnecting}
+        errorMessage={reconnectError}
+        onReconnect={() => void handleManualReconnect()}
       />
     </View>
   );

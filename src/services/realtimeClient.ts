@@ -120,6 +120,15 @@ export type TeamVoicePeerEvent = {
   displayName?: string;
 };
 
+export type TeamVoiceMicStatus = 'unmuted' | 'muted' | 'disconnected';
+
+export type TeamVoiceStatusEvent = {
+  matchId: string;
+  team: 'team_a' | 'team_b' | 'match_all';
+  userId: string;
+  status: TeamVoiceMicStatus;
+};
+
 export type TeamVoiceSignalEvent = {
   matchId: string;
   team: 'team_a' | 'team_b';
@@ -434,6 +443,9 @@ export class RealtimeClient {
   private readonly teamVoiceIceCandidateListeners = new Set<
     (evt: TeamVoiceSignalEvent) => void
   >();
+  private readonly teamVoiceStatusListeners = new Set<
+    (evt: TeamVoiceStatusEvent) => void
+  >();
   private readonly stateListeners = new Set<
     (state: RealtimeConnectionState) => void
   >();
@@ -610,6 +622,11 @@ export class RealtimeClient {
     socket.on('teamVoice:iceCandidate', (payload: TeamVoiceSignalEvent) => {
       if (this.socket !== socket) return;
       this.teamVoiceIceCandidateListeners.forEach(fn => fn(payload));
+    });
+
+    socket.on('teamVoice:status', (payload: TeamVoiceStatusEvent) => {
+      if (this.socket !== socket) return;
+      this.teamVoiceStatusListeners.forEach(fn => fn(payload));
     });
 
     socket.on('chat:emoji', (payload: ChatEmojiEvent) => {
@@ -1173,6 +1190,15 @@ export class RealtimeClient {
     };
   }
 
+  onTeamVoiceStatus(
+    listener: (evt: TeamVoiceStatusEvent) => void,
+  ): () => void {
+    this.teamVoiceStatusListeners.add(listener);
+    return () => {
+      this.teamVoiceStatusListeners.delete(listener);
+    };
+  }
+
   joinTeamChat(matchId: string) {
     return this.emitAction<{
       matchId: string;
@@ -1220,14 +1246,28 @@ export class RealtimeClient {
     });
   }
 
-  joinTeamVoice(matchId: string) {
+  joinTeamVoice(matchId: string, status?: TeamVoiceMicStatus) {
     return this.emitAction<{
       matchId: string;
-      team: 'team_a' | 'team_b';
+      team: 'team_a' | 'team_b' | 'match_all';
       iceServers: IceServerConfig[];
       peers: string[];
+      peerStatuses?: Record<string, TeamVoiceMicStatus>;
     }>('teamVoice:join', {
       matchId,
+      ...(status ? { status } : {}),
+      actionId: generateActionId(),
+    });
+  }
+
+  sendTeamVoiceStatus(matchId: string, status: TeamVoiceMicStatus) {
+    return this.emitAction<{
+      matchId: string;
+      team: 'team_a' | 'team_b' | 'match_all';
+      status: TeamVoiceMicStatus;
+    }>('teamVoice:status', {
+      matchId,
+      status,
       actionId: generateActionId(),
     });
   }
@@ -1315,6 +1355,22 @@ export class RealtimeClient {
     }
     this.socket.emit('presence:ping', {}, ack);
     return true;
+  }
+
+  reconnect() {
+    if (this.socket?.connected) {
+      return true;
+    }
+    if (this.socket) {
+      this.setState('connecting');
+      this.socket.connect();
+      return true;
+    }
+    if (this.activeToken) {
+      this.connect(this.activeToken);
+      return true;
+    }
+    return false;
   }
 
   disconnect() {

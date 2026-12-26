@@ -6,7 +6,13 @@ import {
   PermissionsAndroid,
   Platform,
 } from 'react-native';
-import { realtimeClient, type IceServerConfig } from './realtimeClient';
+import {
+  realtimeClient,
+  type IceServerConfig,
+  type TeamVoiceMicStatus,
+} from './realtimeClient';
+
+export type VoiceMicStatus = TeamVoiceMicStatus;
 
 export type VoiceStatus =
   | 'disconnected'
@@ -134,6 +140,9 @@ export function useTeamVoiceSession(
   const [isMuted, setIsMuted] = useState(true);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [teammateInVoice, setTeammateInVoice] = useState(false);
+  const [remoteVoiceStatuses, setRemoteVoiceStatuses] = useState<
+    Record<string, VoiceMicStatus>
+  >({});
 
   const epochRef = useRef(0);
   const joiningRef = useRef(false);
@@ -286,6 +295,7 @@ export function useTeamVoiceSession(
       ?.stopVoiceAudio?.()
       .catch(err => voiceWarn('android_audio_stop_failed', err));
     setTeammateInVoice(false);
+    setRemoteVoiceStatuses({});
   }, [closePeer, matchId]);
 
   const leaveVoice = useCallback(async () => {
@@ -616,6 +626,12 @@ export function useTeamVoiceSession(
 
       iceConfigRef.current = res.iceServers || [];
       const existingPeers = res.peers || [];
+      if (res.peerStatuses) {
+        setRemoteVoiceStatuses(prev => ({
+          ...prev,
+          ...res.peerStatuses,
+        }));
+      }
       voiceLog('joined_voice_room', {
         matchId,
         team: res.team,
@@ -666,6 +682,7 @@ export function useTeamVoiceSession(
   ]);
 
   const toggleMute = useCallback(() => {
+    if (joiningRef.current) return;
     if (!localStreamRef.current) {
       if (enabledForMode && matchId) {
         setIsMuted(false);
@@ -674,16 +691,29 @@ export function useTeamVoiceSession(
       }
       return;
     }
-    const nextMuted = !mutedRef.current;
     const audioTracks = localStreamRef.current.getAudioTracks?.() || [];
-    for (const t of audioTracks) {
+    const liveTracks = audioTracks.filter((t: any) => t?.readyState !== 'ended');
+    if (liveTracks.length === 0) {
+      // Track is missing or ended; re-acquire safely without faking unmuted state
+      setIsMuted(true);
+      mutedRef.current = true;
+      setVoiceError('Microphone track unavailable. Reconnecting audio…');
+      if (enabledForMode && matchId) {
+        cleanupLocalMediaAndPeers();
+        void joinVoice();
+      }
+      return;
+    }
+    const nextMuted = !mutedRef.current;
+    for (const t of liveTracks) {
       t.enabled = !nextMuted;
     }
-    const actuallyUnmuted = audioTracks.some((t: any) => t?.enabled !== false);
-    const actualMuted = audioTracks.length > 0 ? !actuallyUnmuted : nextMuted;
+    const actuallyUnmuted = liveTracks.some((t: any) => t?.enabled !== false);
+    const actualMuted = !actuallyUnmuted;
+    mutedRef.current = actualMuted;
     setIsMuted(actualMuted);
     voiceLog('toggle_mute', { muted: actualMuted });
-  }, [enabledForMode, joinVoice, matchId]);
+  }, [cleanupLocalMediaAndPeers, enabledForMode, joinVoice, matchId]);
 
   useEffect(() => {
     if (!enabledForMode) return;
@@ -701,8 +731,20 @@ export function useTeamVoiceSession(
       if (evt.matchId !== matchId) return;
       voiceLog('peer_left_voice', { peerUserId: evt.userId });
       closePeer(evt.userId);
+      setRemoteVoiceStatuses(prev => ({
+        ...prev,
+        [evt.userId]: 'disconnected',
+      }));
       setTeammateInVoice(peersRef.current.size > 0);
       syncAllPeersState(epochRef.current);
+    });
+
+    const offStatus = realtimeClient.onTeamVoiceStatus?.(evt => {
+      if (evt.matchId !== matchId) return;
+      setRemoteVoiceStatuses(prev => {
+        if (prev[evt.userId] === evt.status) return prev;
+        return { ...prev, [evt.userId]: evt.status };
+      });
     });
 
     const offOffer = realtimeClient.onTeamVoiceOffer?.(evt => {
@@ -811,6 +853,12 @@ export function useTeamVoiceSession(
             if (epochRef.current !== epoch || !res?.ok) return;
             iceConfigRef.current = res.iceServers || [];
             const activePeers = res.peers || [];
+            if (res.peerStatuses) {
+              setRemoteVoiceStatuses(prev => ({
+                ...prev,
+                ...res.peerStatuses,
+              }));
+            }
             setTeammateInVoice(activePeers.length > 0);
             for (const peerId of activePeers) {
               const existingPc = peersRef.current.get(peerId);
@@ -860,6 +908,7 @@ export function useTeamVoiceSession(
     return () => {
       offJoined?.();
       offLeft?.();
+      offStatus?.();
       offOffer?.();
       offAnswer?.();
       offIce?.();
@@ -878,11 +927,30 @@ export function useTeamVoiceSession(
     syncAllPeersState,
   ]);
 
+  const localVoiceMicStatus: VoiceMicStatus =
+    voiceStatus === 'connected'
+      ? isMuted
+        ? 'muted'
+        : 'unmuted'
+      : 'disconnected';
+
+  const lastPublishedStatusRef = useRef<VoiceMicStatus>('disconnected');
   useEffect(() => {
+    if (!enabledForMode || !matchId) return;
+    if (lastPublishedStatusRef.current === localVoiceMicStatus) return;
+    lastPublishedStatusRef.current = localVoiceMicStatus;
+    realtimeClient
+      .sendTeamVoiceStatus?.(matchId, localVoiceMicStatus)
+      ?.catch?.(() => {});
+  }, [enabledForMode, localVoiceMicStatus, matchId]);
+
+  useEffect(() => {
+    lastPublishedStatusRef.current = 'disconnected';
     setVoiceStatus('disconnected');
     setIsMuted(true);
     mutedRef.current = true;
     setVoiceError(null);
+    setRemoteVoiceStatuses({});
     if (enabledForMode && matchId) {
       void joinVoice();
     }
@@ -897,6 +965,8 @@ export function useTeamVoiceSession(
     isMuted,
     voiceError,
     teammateInVoice,
+    localVoiceMicStatus,
+    remoteVoiceStatuses,
     joinVoice,
     leaveVoice,
     toggleMute,

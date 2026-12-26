@@ -134,7 +134,7 @@ describe('TeamCommsPanel (Mobile Text Chat & WebRTC Voice)', () => {
       );
     });
     expect(tree.root.findByProps({ accessibilityLabel: 'Team Chat' })).toBeDefined();
-    expect(tree.root.findByProps({ testID: 'team-voice-mute-btn' }).props.disabled).toBe(true);
+    expect(tree.root.findAllByProps({ testID: 'team-voice-mute-btn' })).toHaveLength(0);
     expect(realtimeClient.joinTeamVoice).not.toHaveBeenCalled();
     act(() => {
       tree.root.findByProps({ testID: 'team-chat-open-btn' }).props.onPress();
@@ -199,20 +199,12 @@ describe('TeamCommsPanel (Mobile Text Chat & WebRTC Voice)', () => {
     });
     expect(realtimeClient.sendTeamChat).toHaveBeenCalledWith('m_4p', 'On it');
 
-    // Voice auto-joined on mount without tapping mic; starts muted by default and mic button toggles unmute/mute
+    // Voice auto-joined on mount without separate voice button in chat bar
     expect(realtimeClient.joinTeamVoice).toHaveBeenCalledWith('m_4p');
     expect(tree.root.findAllByProps({ testID: 'team-voice-status' })).toHaveLength(0);
     expect(tree.root.findAllByProps({ testID: 'team-voice-join-btn' })).toHaveLength(0);
     expect(tree.root.findAllByProps({ testID: 'team-voice-leave-btn' })).toHaveLength(0);
-    expect(tree.root.findByProps({ accessibilityLabel: 'Unmute Team Voice' })).toBeDefined();
-    act(() => {
-      tree.root.findByProps({ testID: 'team-voice-mute-btn' }).props.onPress();
-    });
-    expect(tree.root.findByProps({ accessibilityLabel: 'Mute Team Voice' })).toBeDefined();
-    act(() => {
-      tree.root.findByProps({ testID: 'team-voice-mute-btn' }).props.onPress();
-    });
-    expect(tree.root.findByProps({ accessibilityLabel: 'Unmute Team Voice' })).toBeDefined();
+    expect(tree.root.findAllByProps({ testID: 'team-voice-mute-btn' })).toHaveLength(0);
 
     await act(async () => {
       tree.unmount();
@@ -345,8 +337,8 @@ describe('TeamCommsPanel (Mobile Text Chat & WebRTC Voice)', () => {
         );
       });
 
-      const voiceBtn = tree.root.findByProps({ testID: 'team-voice-mute-btn' });
-      expect(voiceBtn.props.disabled).toBe(false);
+      expect(tree.root.findAllByProps({ testID: 'team-voice-mute-btn' })).toHaveLength(0);
+      expect(tree.root.findAllByType(Text).some(t => t.props.children === 'Chat')).toBe(true);
       expect(realtimeClient.joinTeamVoice).toHaveBeenCalledWith(`m_${players.length}p`);
 
       act(() => {
@@ -767,18 +759,9 @@ describe('TeamCommsPanel (Mobile Text Chat & WebRTC Voice)', () => {
     expect(remoteTrack.enabled).toBe(true);
     expect(pc.addIceCandidate).toHaveBeenCalledTimes(1);
 
-    // Starts muted by default; Unmute/Mute toggles actual local audio track enabled state without muting remote track
+    // Starts muted by default; remote track stays enabled
     expect(localTrack.enabled).toBe(false);
     expect(remoteTrack.enabled).toBe(true);
-    act(() => {
-      tree.root.findByProps({ testID: 'team-voice-mute-btn' }).props.onPress();
-    });
-    expect(localTrack.enabled).toBe(true);
-    expect(remoteTrack.enabled).toBe(true);
-    act(() => {
-      tree.root.findByProps({ testID: 'team-voice-mute-btn' }).props.onPress();
-    });
-    expect(localTrack.enabled).toBe(false);
 
     // Incoming glare offer while in have-local-offer triggers rollback + answer
     pc.signalingState = 'have-local-offer';

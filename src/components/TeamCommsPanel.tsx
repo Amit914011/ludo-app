@@ -16,14 +16,17 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
-import Svg, { Line, Path } from 'react-native-svg';
+import Svg, { Path } from 'react-native-svg';
 import PlayerAvatar from './PlayerAvatar';
 import {
   realtimeClient,
   type MatchPlayerInfo,
   type TeamChatMessage,
 } from '../services/realtimeClient';
-import { useTeamVoiceSession } from '../services/teamVoiceSession';
+import {
+  useTeamVoiceSession,
+  type VoiceMicStatus,
+} from '../services/teamVoiceSession';
 import { FONTS } from '../theme/typography';
 
 const GOLD = '#FFC21A';
@@ -194,45 +197,13 @@ const ChatBubbleIcon = ({ color = '#FFFFFF', size = 16 }: { color?: string; size
   </Svg>
 );
 
-const MicIcon = ({
-  color = '#FFFFFF',
-  muted = false,
-  size = 16,
-}: {
-  color?: string;
-  muted?: boolean;
-  size?: number;
-}) => (
-  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-    <Path
-      d="M12 2.5 C10.3 2.5 9 3.8 9 5.5 V11.5 C9 13.2 10.3 14.5 12 14.5 C13.7 14.5 15 13.2 15 11.5 V5.5 C15 3.8 13.7 2.5 12 2.5 Z"
-      fill={color}
-    />
-    <Path
-      d="M6.5 11.5 C6.5 14.5 9 17 12 17 C15 17 17.5 14.5 17.5 11.5 M12 17 V20.5 M8.5 20.5 H15.5"
-      stroke={color}
-      strokeWidth={2}
-      strokeLinecap="round"
-    />
-    {muted && (
-      <Line
-        x1={4}
-        y1={4}
-        x2={20}
-        y2={20}
-        stroke="#FCA5A5"
-        strokeWidth={2.4}
-        strokeLinecap="round"
-      />
-    )}
-  </Svg>
-);
-
 type Props = {
   matchId: string;
   currentUserId: string;
   isTeamMode: boolean;
   players?: MatchPlayerInfo[];
+  onVoiceStatusesChange?: (statuses: Record<string, VoiceMicStatus>) => void;
+  onRegisterVoiceToggle?: (toggle: () => void) => void;
 };
 
 const formatTime = (ts: number) => {
@@ -247,6 +218,8 @@ export default function TeamCommsPanel({
   currentUserId,
   isTeamMode,
   players = [],
+  onVoiceStatusesChange,
+  onRegisterVoiceToggle,
 }: Props) {
   const [chatOpen, setChatOpen] = useState(false);
   const chatOpenRef = useRef(false);
@@ -372,10 +345,28 @@ export default function TeamCommsPanel({
   }, [selectedTeammateId, teammates]);
 
   const {
-    isMuted,
     voiceError,
+    localVoiceMicStatus,
+    remoteVoiceStatuses,
     toggleMute,
   } = useTeamVoiceSession(matchId, isTeamMode);
+
+  useEffect(() => {
+    onRegisterVoiceToggle?.(toggleMute);
+  }, [onRegisterVoiceToggle, toggleMute]);
+
+  useEffect(() => {
+    if (!onVoiceStatusesChange) return;
+    onVoiceStatusesChange({
+      ...remoteVoiceStatuses,
+      ...(currentUserId ? { [currentUserId]: localVoiceMicStatus } : {}),
+    });
+  }, [
+    currentUserId,
+    localVoiceMicStatus,
+    onVoiceStatusesChange,
+    remoteVoiceStatuses,
+  ]);
 
   useEffect(() => {
     if (chatOpen) {
@@ -694,7 +685,7 @@ export default function TeamCommsPanel({
       >
         <ChatBubbleIcon color={chatOpen ? '#061638' : '#FFFFFF'} size={15} />
         <Text style={[styles.pillText, chatOpen && styles.darkText]}>
-          {isFourPlayerTeam ? 'Team Chat' : 'Match Chat'}
+          {isFourPlayerTeam ? 'Team Chat' : 'Chat'}
         </Text>
         {unreadCount > 0 && (
           <Animated.View
@@ -709,23 +700,6 @@ export default function TeamCommsPanel({
             </Text>
           </Animated.View>
         )}
-      </TouchableOpacity>
-
-      <TouchableOpacity
-        testID="team-voice-mute-btn"
-        accessibilityRole="button"
-        accessibilityLabel={isMuted ? 'Unmute Team Voice' : 'Mute Team Voice'}
-        activeOpacity={0.85}
-        disabled={!isTeamMode}
-        style={[
-          styles.voiceBtn,
-          isMuted && styles.mutedBtn,
-          !isTeamMode && styles.dimBtn,
-        ]}
-        onPress={toggleMute}
-      >
-        <MicIcon color="#FFFFFF" muted={isMuted} size={15} />
-        <Text style={styles.voiceText}>{isMuted ? 'Unmute' : 'Mute'}</Text>
       </TouchableOpacity>
 
       {voiceError ? (

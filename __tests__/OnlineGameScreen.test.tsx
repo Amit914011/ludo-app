@@ -41,10 +41,13 @@ jest.mock('../src/services/realtimeClient', () => {
   const finishListeners = new Set();
   const statusListeners = new Set();
   const connListeners = new Set();
+  const voiceStatusListeners = new Set();
+  const voicePeerLeftListeners = new Set();
 
   return {
     realtimeClient: {
       getState: jest.fn(() => 'connected'),
+      reconnect: jest.fn(() => true),
       rollMatchDice: jest.fn(),
       moveMatchToken: jest.fn(),
       resyncMatch: jest.fn(),
@@ -81,6 +84,29 @@ jest.mock('../src/services/realtimeClient', () => {
         statusListeners.add(fn);
         return () => statusListeners.delete(fn);
       }),
+      joinTeamVoice: jest.fn(() =>
+        Promise.resolve({
+          ok: true,
+          matchId: 'match-1',
+          team: 'match_all',
+          iceServers: [],
+          peers: ['u2'],
+          peerStatuses: { u2: 'disconnected' },
+        }),
+      ),
+      leaveTeamVoice: jest.fn(() => Promise.resolve({ ok: true })),
+      sendTeamVoiceOffer: jest.fn(() => Promise.resolve({ ok: true })),
+      sendTeamVoiceAnswer: jest.fn(() => Promise.resolve({ ok: true })),
+      sendTeamVoiceIceCandidate: jest.fn(() => Promise.resolve({ ok: true })),
+      sendTeamVoiceStatus: jest.fn(() => Promise.resolve({ ok: true })),
+      onTeamVoiceStatus: jest.fn((fn: unknown) => {
+        voiceStatusListeners.add(fn);
+        return () => voiceStatusListeners.delete(fn);
+      }),
+      onTeamVoicePeerLeft: jest.fn((fn: unknown) => {
+        voicePeerLeftListeners.add(fn);
+        return () => voicePeerLeftListeners.delete(fn);
+      }),
       __listeners: {
         diceListeners,
         moveListeners,
@@ -89,6 +115,8 @@ jest.mock('../src/services/realtimeClient', () => {
         finishListeners,
         statusListeners,
         connListeners,
+        voiceStatusListeners,
+        voicePeerLeftListeners,
       },
     },
   };
@@ -103,6 +131,8 @@ type MockedClient = typeof realtimeClient & {
     finishListeners: Set<(evt: unknown) => void>;
     statusListeners: Set<(evt: unknown) => void>;
     connListeners: Set<(state: string) => void>;
+    voiceStatusListeners: Set<(evt: unknown) => void>;
+    voicePeerLeftListeners: Set<(evt: unknown) => void>;
   };
 };
 
@@ -295,6 +325,317 @@ describe('OnlineGameScreen', () => {
       renderer.unmount();
     });
 
+    Object.values(mockClient.__listeners).forEach(set => {
+      expect(set.size).toBe(0);
+    });
+  });
+
+  test('displays real-time voice status icons on every active player card and isolates updates per match', async () => {
+    const webrtc = require('react-native-webrtc');
+    const localTrack = { enabled: true, stop: jest.fn(), readyState: 'live' };
+    (webrtc.mediaDevices.getUserMedia as jest.Mock).mockResolvedValueOnce({
+      getAudioTracks: () => [localTrack],
+      getTracks: () => [localTrack],
+    });
+    const createdPcs: any[] = [];
+    (webrtc.RTCPeerConnection as jest.Mock).mockImplementation(() => {
+      const pc: any = {
+        addTrack: jest.fn(),
+        getSenders: jest.fn(() => []),
+        createOffer: jest.fn().mockResolvedValue({ type: 'offer', sdp: 'sdp-1' }),
+        createAnswer: jest.fn().mockResolvedValue({ type: 'answer', sdp: 'sdp-2' }),
+        setLocalDescription: jest.fn().mockResolvedValue(undefined),
+        setRemoteDescription: jest.fn().mockResolvedValue(undefined),
+        addIceCandidate: jest.fn().mockResolvedValue(undefined),
+        close: jest.fn(),
+        signalingState: 'stable',
+        remoteDescription: null,
+        iceConnectionState: 'new',
+        connectionState: 'new',
+        onicecandidate: null,
+        ontrack: null,
+        onconnectionstatechange: null,
+        oniceconnectionstatechange: null,
+      };
+      createdPcs.push(pc);
+      return pc;
+    });
+
+    let renderer!: ReactTestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = ReactTestRenderer.create(
+        <OnlineGameScreen
+          initialMatch={baseMatch}
+          currentUserId="u1"
+          onExit={jest.fn()}
+        />,
+      );
+    });
+
+    // Before WebRTC connects, both player cards show disconnected (never unmuted)
+    expect(
+      renderer.root.findByProps({ testID: 'online-voice-status-red' }).props
+        .accessibilityLabel,
+    ).toBe('You voice disconnected');
+    expect(
+      renderer.root.findByProps({ testID: 'online-voice-status-yellow' }).props
+        .accessibilityLabel,
+    ).toBe('Bob voice disconnected');
+
+    // WebRTC connects -> local player is default-muted (not disconnected), remote status updates via teamVoice:status
+    const pc = createdPcs[0];
+    await act(async () => {
+      pc.connectionState = 'connected';
+      pc.onconnectionstatechange?.();
+    });
+    expect(
+      renderer.root.findByProps({ testID: 'online-voice-status-red' }).props
+        .accessibilityLabel,
+    ).toBe('You voice muted');
+    expect(localTrack.enabled).toBe(false);
+    expect(
+      renderer.root.findAllByProps({ testID: 'team-voice-mute-btn' }),
+    ).toHaveLength(0);
+
+    // Tapping local player's mic icon unmutes real audio track & broadcasts unmuted; tapping again mutes
+    act(() => {
+      renderer.root.findByProps({ testID: 'online-voice-status-red' }).props.onPress();
+    });
+    expect(localTrack.enabled).toBe(true);
+    expect(
+      renderer.root.findByProps({ testID: 'online-voice-status-red' }).props
+        .accessibilityLabel,
+    ).toBe('You voice unmuted');
+    expect(mockClient.sendTeamVoiceStatus).toHaveBeenLastCalledWith('match-1', 'unmuted');
+
+    act(() => {
+      renderer.root.findByProps({ testID: 'online-voice-status-red' }).props.onPress();
+    });
+    expect(localTrack.enabled).toBe(false);
+    expect(
+      renderer.root.findByProps({ testID: 'online-voice-status-red' }).props
+        .accessibilityLabel,
+    ).toBe('You voice muted');
+    expect(mockClient.sendTeamVoiceStatus).toHaveBeenLastCalledWith('match-1', 'muted');
+
+    // Remote player's icon is non-interactive (no onPress)
+    expect(
+      renderer.root.findByProps({ testID: 'online-voice-status-yellow' }).props
+        .onPress,
+    ).toBeUndefined();
+
+    // Remote player unmutes -> mutes -> disconnects; another match's event is ignored
+    await act(async () => {
+      mockClient.__listeners.voiceStatusListeners.forEach(fn =>
+        fn({ matchId: 'other-match', team: 'match_all', userId: 'u2', status: 'unmuted' }),
+      );
+    });
+    expect(
+      renderer.root.findByProps({ testID: 'online-voice-status-yellow' }).props
+        .accessibilityLabel,
+    ).toBe('Bob voice disconnected');
+
+    await act(async () => {
+      mockClient.__listeners.voiceStatusListeners.forEach(fn =>
+        fn({ matchId: 'match-1', team: 'match_all', userId: 'u2', status: 'unmuted' }),
+      );
+    });
+    expect(
+      renderer.root.findByProps({ testID: 'online-voice-status-yellow' }).props
+        .accessibilityLabel,
+    ).toBe('Bob voice unmuted');
+
+    await act(async () => {
+      mockClient.__listeners.voiceStatusListeners.forEach(fn =>
+        fn({ matchId: 'match-1', team: 'match_all', userId: 'u2', status: 'muted' }),
+      );
+    });
+    expect(
+      renderer.root.findByProps({ testID: 'online-voice-status-yellow' }).props
+        .accessibilityLabel,
+    ).toBe('Bob voice muted');
+
+    await act(async () => {
+      mockClient.__listeners.voicePeerLeftListeners.forEach(fn =>
+        fn({ matchId: 'match-1', team: 'match_all', userId: 'u2' }),
+      );
+    });
+    expect(
+      renderer.root.findByProps({ testID: 'online-voice-status-yellow' }).props
+        .accessibilityLabel,
+    ).toBe('Bob voice disconnected');
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  test('ConnectionLostModal ignores brief/voice-only failures, shows on sustained disconnect, prevents duplicate reconnects, and recovers match state', async () => {
+    jest.useFakeTimers();
+    const webrtc = require('react-native-webrtc');
+    const localTrack = { enabled: true, stop: jest.fn(), readyState: 'live' };
+    (webrtc.mediaDevices.getUserMedia as jest.Mock).mockResolvedValueOnce({
+      getAudioTracks: () => [localTrack],
+      getTracks: () => [localTrack],
+    });
+    const createdPcs: any[] = [];
+    (webrtc.RTCPeerConnection as jest.Mock).mockImplementation(() => {
+      const pc: any = {
+        addTrack: jest.fn(),
+        getSenders: jest.fn(() => []),
+        restartIce: jest.fn(),
+        createOffer: jest.fn().mockResolvedValue({ type: 'offer', sdp: 'sdp-1' }),
+        createAnswer: jest.fn().mockResolvedValue({ type: 'answer', sdp: 'sdp-2' }),
+        setLocalDescription: jest.fn().mockResolvedValue(undefined),
+        setRemoteDescription: jest.fn().mockResolvedValue(undefined),
+        addIceCandidate: jest.fn().mockResolvedValue(undefined),
+        close: jest.fn(),
+        signalingState: 'stable',
+        remoteDescription: null,
+        iceConnectionState: 'new',
+        connectionState: 'new',
+        onicecandidate: null,
+        ontrack: null,
+        onconnectionstatechange: null,
+        oniceconnectionstatechange: null,
+      };
+      createdPcs.push(pc);
+      return pc;
+    });
+
+    (mockClient.getState as jest.Mock).mockReturnValue('connected');
+    let renderer!: ReactTestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = ReactTestRenderer.create(
+        <OnlineGameScreen
+          initialMatch={baseMatch}
+          currentUserId="u1"
+          onExit={jest.fn()}
+        />,
+      );
+    });
+
+    // 1. Healthy connection -> popup hidden
+    expect(
+      renderer.root.findAllByProps({ testID: 'online-connection-lost-modal' }),
+    ).toHaveLength(0);
+
+    // 2. Voice-only WebRTC failure does NOT trigger game connection popup
+    if (createdPcs[0]) {
+      await act(async () => {
+        createdPcs[0].connectionState = 'failed';
+        createdPcs[0].onconnectionstatechange?.();
+      });
+    }
+    act(() => {
+      jest.advanceTimersByTime(3000);
+    });
+    expect(
+      renderer.root.findAllByProps({ testID: 'online-connection-lost-modal' }),
+    ).toHaveLength(0);
+
+    // 3. Brief disconnect (< 2500ms) recovers without showing popup
+    (mockClient.getState as jest.Mock).mockReturnValue('disconnected');
+    await act(async () => {
+      mockClient.__listeners.connListeners.forEach(fn => fn('disconnected'));
+    });
+    act(() => {
+      jest.advanceTimersByTime(1000);
+    });
+    (mockClient.getState as jest.Mock).mockReturnValue('connected');
+    (mockClient.resyncMatch as jest.Mock).mockResolvedValueOnce({
+      ok: true,
+      matchId: 'match-1',
+      seq: 1,
+      turnId: 'turn-1',
+      players: baseMatch.players,
+      state: baseMatch.state,
+      ranking: null,
+    });
+    await act(async () => {
+      mockClient.__listeners.connListeners.forEach(fn => fn('connected'));
+    });
+    act(() => {
+      jest.advanceTimersByTime(2500);
+    });
+    expect(
+      renderer.root.findAllByProps({ testID: 'online-connection-lost-modal' }),
+    ).toHaveLength(0);
+
+    // 4. Sustained disconnect (>= 2500ms) -> shows Connection Lost! popup (repeated disconnect does not duplicate)
+    (mockClient.getState as jest.Mock).mockReturnValue('disconnected');
+    await act(async () => {
+      mockClient.__listeners.connListeners.forEach(fn => fn('disconnected'));
+      mockClient.__listeners.connListeners.forEach(fn => fn('error'));
+    });
+    act(() => {
+      jest.advanceTimersByTime(2600);
+    });
+    expect(
+      renderer.root.findByProps({ testID: 'online-connection-lost-modal' }),
+    ).toBeTruthy();
+
+    // 5. Failed reconnect shows error and allows retry; loading prevents duplicate calls
+    let resolveResync!: (v: unknown) => void;
+    (mockClient.resyncMatch as jest.Mock).mockImplementation(
+      () =>
+        new Promise(res => {
+          resolveResync = res;
+        }),
+    );
+    (mockClient.reconnect as jest.Mock).mockImplementationOnce(() => {
+      (mockClient.getState as jest.Mock).mockReturnValue('connected');
+      return true;
+    });
+
+    const btn = renderer.root.findByProps({
+      testID: 'online-connection-reconnect-btn',
+    });
+    await act(async () => {
+      btn.props.onPress();
+      btn.props.onPress();
+    });
+    expect(mockClient.reconnect).toHaveBeenCalledTimes(1);
+    expect(
+      renderer.root.findByProps({
+        testID: 'online-connection-reconnect-btn',
+      }).props.disabled,
+    ).toBe(true);
+
+    await act(async () => {
+      resolveResync({ ok: false, message: 'Server busy' });
+    });
+    expect(
+      renderer.root.findByProps({ testID: 'online-connection-error' }).props
+        .children,
+    ).toBe('Server busy');
+    expect(
+      renderer.root.findByProps({ testID: 'online-connection-lost-modal' }),
+    ).toBeTruthy();
+
+    // 6. Successful retry restores state and dismisses popup
+    (mockClient.resyncMatch as jest.Mock).mockResolvedValueOnce({
+      ok: true,
+      matchId: 'match-1',
+      seq: 5,
+      turnId: 'turn-5',
+      players: baseMatch.players,
+      state: { ...baseMatch.state, turnIdx: 1 },
+      ranking: null,
+    });
+    await act(async () => {
+      renderer.root
+        .findByProps({ testID: 'online-connection-reconnect-btn' })
+        .props.onPress();
+    });
+    expect(
+      renderer.root.findAllByProps({ testID: 'online-connection-lost-modal' }),
+    ).toHaveLength(0);
+
+    jest.useRealTimers();
+    await act(async () => {
+      renderer.unmount();
+    });
     Object.values(mockClient.__listeners).forEach(set => {
       expect(set.size).toBe(0);
     });

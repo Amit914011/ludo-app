@@ -5,6 +5,7 @@ import Svg, {
   Defs,
   Ellipse,
   G,
+  Line,
   LinearGradient,
   Path,
   Rect,
@@ -36,6 +37,8 @@ export type OnlineReferencePanelProps = {
   onRollComplete?: (value: number) => void;
   finishRank: number;
   statusLabel?: string;
+  voiceStatus?: 'unmuted' | 'muted' | 'disconnected';
+  onToggleMic?: () => void;
   arrowAnim: Animated.Value;
   panelWidth?: number;
 };
@@ -105,6 +108,8 @@ const OnlineReferencePanel = React.memo(function OnlineReferencePanel({
   onRollComplete,
   finishRank,
   statusLabel,
+  voiceStatus,
+  onToggleMic,
   arrowAnim,
   panelWidth = 154,
 }: OnlineReferencePanelProps) {
@@ -309,6 +314,90 @@ const giftCy = 15;
             borderRadius={4}
             testID={`online-player-photo-${color}`}
           />
+          {voiceStatus ? (
+            isSelf && onToggleMic ? (
+              <Pressable
+                testID={`online-voice-status-${color}`}
+                onPress={onToggleMic}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel={`${displayName} voice ${voiceStatus}`}
+                style={({ pressed }) => [
+                  styles.voiceBadge,
+                  isLeft ? styles.voiceBadgeLeft : styles.voiceBadgeRight,
+                  voiceStatus === 'unmuted'
+                    ? styles.voiceBadgeUnmuted
+                    : voiceStatus === 'muted'
+                      ? styles.voiceBadgeMuted
+                      : styles.voiceBadgeDisconnected,
+                  pressed && { opacity: 0.78, transform: [{ scale: 0.94 }] },
+                ]}
+              >
+                <Svg width={11} height={11} viewBox="0 0 24 24" fill="none">
+                  <Path
+                    d="M12 2.5 C10.3 2.5 9 3.8 9 5.5 V11.5 C9 13.2 10.3 14.5 12 14.5 C13.7 14.5 15 13.2 15 11.5 V5.5 C15 3.8 13.7 2.5 12 2.5 Z"
+                    fill={voiceStatus === 'disconnected' ? '#94A3B8' : '#FFFFFF'}
+                  />
+                  <Path
+                    d="M6.5 11.5 C6.5 14.5 9 17 12 17 C15 17 17.5 14.5 17.5 11.5 M12 17 V20.5 M8.5 20.5 H15.5"
+                    stroke={voiceStatus === 'disconnected' ? '#94A3B8' : '#FFFFFF'}
+                    strokeWidth={2.2}
+                    strokeLinecap="round"
+                  />
+                  {voiceStatus !== 'unmuted' && (
+                    <Line
+                      x1={4}
+                      y1={4}
+                      x2={20}
+                      y2={20}
+                      stroke={voiceStatus === 'muted' ? '#FCA5A5' : '#64748B'}
+                      strokeWidth={2.6}
+                      strokeLinecap="round"
+                    />
+                  )}
+                </Svg>
+              </Pressable>
+            ) : (
+              <View
+                testID={`online-voice-status-${color}`}
+                pointerEvents="none"
+                accessibilityLabel={`${displayName} voice ${voiceStatus}`}
+                style={[
+                  styles.voiceBadge,
+                  isLeft ? styles.voiceBadgeLeft : styles.voiceBadgeRight,
+                  voiceStatus === 'unmuted'
+                    ? styles.voiceBadgeUnmuted
+                    : voiceStatus === 'muted'
+                      ? styles.voiceBadgeMuted
+                      : styles.voiceBadgeDisconnected,
+                ]}
+              >
+                <Svg width={11} height={11} viewBox="0 0 24 24" fill="none">
+                  <Path
+                    d="M12 2.5 C10.3 2.5 9 3.8 9 5.5 V11.5 C9 13.2 10.3 14.5 12 14.5 C13.7 14.5 15 13.2 15 11.5 V5.5 C15 3.8 13.7 2.5 12 2.5 Z"
+                    fill={voiceStatus === 'disconnected' ? '#94A3B8' : '#FFFFFF'}
+                  />
+                  <Path
+                    d="M6.5 11.5 C6.5 14.5 9 17 12 17 C15 17 17.5 14.5 17.5 11.5 M12 17 V20.5 M8.5 20.5 H15.5"
+                    stroke={voiceStatus === 'disconnected' ? '#94A3B8' : '#FFFFFF'}
+                    strokeWidth={2.2}
+                    strokeLinecap="round"
+                  />
+                  {voiceStatus !== 'unmuted' && (
+                    <Line
+                      x1={4}
+                      y1={4}
+                      x2={20}
+                      y2={20}
+                      stroke={voiceStatus === 'muted' ? '#FCA5A5' : '#64748B'}
+                      strokeWidth={2.6}
+                      strokeLinecap="round"
+                    />
+                  )}
+                </Svg>
+              </View>
+            )
+          ) : null}
           {statusLabel ? (
             <View style={styles.statusTag}>
               <Text style={styles.statusText} numberOfLines={1}>
@@ -486,6 +575,30 @@ const styles = StyleSheet.create({
     color: '#E0F2FE',
     fontSize: 7.5,
     fontFamily: FONTS.bold,
+  },
+  voiceBadge: {
+    position: 'absolute',
+    top: -6,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.2,
+  },
+  voiceBadgeLeft: { left: -6 },
+  voiceBadgeRight: { right: -6 },
+  voiceBadgeUnmuted: {
+    backgroundColor: '#16A34A',
+    borderColor: '#86EFAC',
+  },
+  voiceBadgeMuted: {
+    backgroundColor: '#991B1B',
+    borderColor: '#FCA5A5',
+  },
+  voiceBadgeDisconnected: {
+    backgroundColor: 'rgba(15, 23, 42, 0.88)',
+    borderColor: '#64748B',
   },
   rankOverlay: {
     position: 'absolute',
