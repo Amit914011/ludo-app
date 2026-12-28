@@ -338,6 +338,11 @@ export default function OnlineGameScreen({
   const pendingRankingRef = useRef<MatchRankingEntry[] | null>(null);
   const victorySoundPlayedRef = useRef<string | null>(null);
   const soundEnabledRef = useRef(true);
+  const stepSoundTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const clearStepSoundTimers = useCallback(() => {
+    stepSoundTimersRef.current.forEach(t => clearTimeout(t));
+    stepSoundTimersRef.current = [];
+  }, []);
   const isTokenMovingRef = useRef(false);
   const animatingTokenRef = useRef<string | null>(null);
   const activeStepAnimRef = useRef<Animated.CompositeAnimation | null>(null);
@@ -694,7 +699,10 @@ export default function OnlineGameScreen({
         const isMatchEnding = Boolean(
           pendingRankingRef.current && pendingRankingRef.current.length > 0,
         );
-        if (evt.captured) {
+        const hasCapture = Array.isArray(evt.captured)
+          ? evt.captured.length > 0
+          : Boolean(evt.captured);
+        if (hasCapture) {
           playGameplaySfx(
             'collide',
             soundEnabledRef.current,
@@ -728,24 +736,35 @@ export default function OnlineGameScreen({
         }
       };
 
-      if (evt.from === 0 && evt.steps && evt.steps.length === 1) {
-        playGameplaySfx(
-          'pile_move',
-          soundEnabledRef.current,
-          `${initialMatch.matchId}:move:${evt.seq}:yard`,
-        );
-      }
-
       if (evt.steps && evt.steps.length > 0) {
         const key = `${evt.color}-${evt.tokenIndex}`;
         const anim = tokenAnims[evt.color]?.[evt.tokenIndex];
         if (anim) {
+          clearStepSoundTimers();
           activeStepAnimRef.current?.stop();
           animatingTokenRef.current = key;
           isTokenMovingRef.current = true;
           setIsTokenMoving(true);
 
           const isYardExit = evt.from === 0 && evt.steps.length === 1;
+          playGameplaySfx(
+            'pile_move',
+            soundEnabledRef.current,
+            `${initialMatch.matchId}:move:${evt.seq}:step:0`,
+          );
+          if (!isYardExit && evt.steps.length > 1) {
+            for (let idx = 1; idx < evt.steps.length; idx++) {
+              const timer = setTimeout(() => {
+                if (!mountedRef.current) return;
+                playGameplaySfx(
+                  'pile_move',
+                  soundEnabledRef.current,
+                  `${initialMatch.matchId}:move:${evt.seq}:step:${idx}`,
+                );
+              }, idx * 235);
+              stepSoundTimersRef.current.push(timer);
+            }
+          }
           const stepAnims: Animated.CompositeAnimation[] = isYardExit
             ? (() => {
                 const [bx, by] = seatXY(evt.color, evt.tokenIndex, evt.steps[0]);
@@ -816,6 +835,7 @@ export default function OnlineGameScreen({
           const seqAnim = Animated.sequence(stepAnims);
           activeStepAnimRef.current = seqAnim;
           seqAnim.start(({ finished }) => {
+            clearStepSoundTimers();
             if (animatingTokenRef.current === key) {
               animatingTokenRef.current = null;
             }
@@ -826,6 +846,11 @@ export default function OnlineGameScreen({
             }
           });
         } else {
+          playGameplaySfx(
+            'pile_move',
+            soundEnabledRef.current,
+            `${initialMatch.matchId}:move:${evt.seq}:step:0`,
+          );
           triggerFinishIfNeeded();
         }
       } else {
@@ -934,6 +959,7 @@ export default function OnlineGameScreen({
     });
 
     return () => {
+      clearStepSoundTimers();
       activeStepAnimRef.current?.stop();
       offDice();
       offMove();
@@ -942,7 +968,7 @@ export default function OnlineGameScreen({
       offFinish();
       offPlayerStatus();
     };
-  }, [applySeqUpdate, currentUserId, diceCancel, diceFinish, diceStart, diceSyncValue, initialMatch.matchId, seatXY, tokenAnims, unit]);
+  }, [applySeqUpdate, clearStepSoundTimers, currentUserId, diceCancel, diceFinish, diceStart, diceSyncValue, initialMatch.matchId, seatXY, tokenAnims, unit]);
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -1235,9 +1261,10 @@ export default function OnlineGameScreen({
 
   useEffect(() => {
     return () => {
+      clearStepSoundTimers();
       stopGameplaySfx();
     };
-  }, []);
+  }, [clearStepSoundTimers]);
 
   if (ranking && ranking.length > 0) {
     return (

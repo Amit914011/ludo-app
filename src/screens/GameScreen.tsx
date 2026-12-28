@@ -183,12 +183,18 @@ export default function GameScreen({
   const movingKey = useRef<string | null>(null);
   const anims = useRef<Record<string, TokenAnim>>({});
   const tokenBurstIdRef = useRef(0);
+  const stepSoundTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const clearStepSoundTimers = useCallback(() => {
+    stepSoundTimersRef.current.forEach(t => clearTimeout(t));
+    stepSoundTimersRef.current = [];
+  }, []);
   const diceSoundStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
   );
 
   const stopAllTokenAnimations = useCallback(() => {
     moveEpochRef.current += 1;
+    clearStepSoundTimers();
     activeStepAnimRef.current?.stop();
     activeStepAnimRef.current = null;
     Object.values(anims.current).forEach(a => {
@@ -197,7 +203,7 @@ export default function GameScreen({
       a.hop.stopAnimation();
       a.hop.setValue(0);
     });
-  }, []);
+  }, [clearStepSoundTimers]);
 
   const clearTokenBursts = useCallback(() => {
     setTokenBurstQueue([]);
@@ -529,15 +535,30 @@ export default function GameScreen({
     const [finalX, finalY] = tokenXY(color, tokenIdx, finalPos);
 
     if (!a) {
+      if (stepPositions.length > 0) {
+        playGameplaySfx(
+          'pile_move',
+          settings.soundEnabled,
+          `offline:${epoch}:step:0`,
+        );
+      }
       return Promise.resolve(true);
     }
 
+    clearStepSoundTimers();
     a.x.stopAnimation();
     a.y.stopAnimation();
     a.hop.stopAnimation();
     a.hop.setValue(0);
 
     if (reducedMotion) {
+      if (stepPositions.length > 0) {
+        playGameplaySfx(
+          'pile_move',
+          settings.soundEnabled,
+          `offline:${epoch}:step:0`,
+        );
+      }
       a.tx = finalX;
       a.ty = finalY;
       a.x.setValue(finalX);
@@ -581,9 +602,28 @@ export default function GameScreen({
     });
 
     return new Promise<boolean>(resolve => {
+      if (stepPositions.length > 0) {
+        playGameplaySfx(
+          'pile_move',
+          settings.soundEnabled,
+          `offline:${epoch}:step:0`,
+        );
+        for (let idx = 1; idx < stepPositions.length; idx++) {
+          const timer = setTimeout(() => {
+            if (!mounted.current || epoch !== moveEpochRef.current) return;
+            playGameplaySfx(
+              'pile_move',
+              settings.soundEnabled,
+              `offline:${epoch}:step:${idx}`,
+            );
+          }, idx * stepDur);
+          stepSoundTimersRef.current.push(timer);
+        }
+      }
       const seq = Animated.sequence(stepAnims);
       activeStepAnimRef.current = seq;
       seq.start(({ finished }) => {
+        clearStepSoundTimers();
         if (activeStepAnimRef.current === seq) {
           activeStepAnimRef.current = null;
         }
@@ -627,10 +667,6 @@ export default function GameScreen({
       setValid([]);
     });
     movingKey.current = key;
-
-    if (cur === 0 && stepPositions.length === 1) {
-      playGameplaySfx('pile_move', settings.soundEnabled);
-    }
 
     const animOk = await animateTokenPath(
       key,

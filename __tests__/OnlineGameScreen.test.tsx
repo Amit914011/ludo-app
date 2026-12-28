@@ -761,11 +761,19 @@ describe('OnlineGameScreen', () => {
     });
     expect(playSfxMock.mock.calls.filter((c: unknown[]) => c[0] === 'pile_move')).toHaveLength(1);
 
+    const loopSpy = jest.spyOn(Animated, 'loop').mockImplementation(
+      () =>
+        ({
+          start: jest.fn(),
+          stop: jest.fn(),
+          reset: jest.fn(),
+        }) as unknown as typeof Animated.CompositeAnimation,
+    );
     const seqSpy = jest.spyOn(Animated, 'sequence').mockImplementation(
       () =>
         ({
           start: (cb?: (res: { finished: boolean }) => void) => {
-            setTimeout(() => cb?.({ finished: true }), 0);
+            setTimeout(() => cb?.({ finished: true }), 900);
           },
           stop: jest.fn(),
           reset: jest.fn(),
@@ -773,7 +781,7 @@ describe('OnlineGameScreen', () => {
         }) as unknown as typeof Animated.CompositeAnimation,
     );
     const flushAnim = () => {
-      jest.advanceTimersByTime(50);
+      jest.advanceTimersByTime(1000);
     };
 
     // 2. Passing over safe spot (1->10, red trackIndex(9)=8 is safe, to=10 is NOT safe): no safe_spot
@@ -815,6 +823,8 @@ describe('OnlineGameScreen', () => {
       flushAnim();
     });
     expect(playSfxMock.mock.calls.filter((c: unknown[]) => c[0] === 'safe_spot')).toHaveLength(1);
+    // Yard exit (1 step) + 3-step move + 4-step move = 1 + 3 + 4 = 8 pile_move cell jumps
+    expect(playSfxMock.mock.calls.filter((c: unknown[]) => c[0] === 'pile_move')).toHaveLength(8);
 
     // 4. Confirmed capture (seq 5): plays collide once
     await act(async () => {
@@ -828,7 +838,7 @@ describe('OnlineGameScreen', () => {
           from: 10,
           to: 12,
           steps: [11, 12],
-          captured: true,
+          captured: [{ color: 'yellow', tokenIndex: 0 }],
           state: { ...baseMatch.state, tokens: { ...baseMatch.state.tokens, red: [12, 9, 0, 0] } },
         }),
       );
@@ -873,6 +883,7 @@ describe('OnlineGameScreen', () => {
     });
     expect(playSfxMock.mock.calls.filter((c: unknown[]) => c[0] === 'cheer')).toHaveLength(1);
 
+    loopSpy.mockRestore();
     seqSpy.mockRestore();
     await act(async () => {
       renderer.unmount();
