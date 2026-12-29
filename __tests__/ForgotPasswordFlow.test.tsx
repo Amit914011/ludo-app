@@ -318,11 +318,15 @@ describe('ForgotPasswordScreen & ArenaToast', () => {
       email: 'new@example.com',
       password: 'StrongPass123!',
     });
-    expect(onRegisterSuccess).toHaveBeenCalledWith('reg_tok', {
-      _id: 'u2',
-      username: 'new_player',
-      email: 'new@example.com',
-    });
+    expect(onRegisterSuccess).toHaveBeenCalledWith(
+      'reg_tok',
+      {
+        _id: 'u2',
+        username: 'new_player',
+        email: 'new@example.com',
+      },
+      undefined,
+    );
 
     await act(async () => {
       renderer.unmount();

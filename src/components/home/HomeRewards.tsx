@@ -1,113 +1,118 @@
 import React from 'react';
-import { Text, View } from 'react-native';
-import {
-  BounceItem,
-  PressableBounce,
-  PulseItem,
-  SlowSpinItem,
-} from '../HomeAnimations';
-import { CoinStack, PlayButton, SpinWheel } from '../LudoArt';
+import { Image, Text, TouchableOpacity, View } from 'react-native';
+import { BounceItem, PulseItem } from '../HomeAnimations';
+import { Coin, CoinStack } from '../LudoArt';
+import { FONTS } from '../../theme/typography';
 import { GOLD, makeBox, makeTxt } from './homeLayout';
+
+const REWARD_CHEST = require('../../assets/home/reward-chest.gif');
+const DAILY_REWARD_IMAGE = require('../../assets/home/daily reward.png');
+const MORE_GAMES_IMAGE = require('../../assets/home/More Game.png');
 
 export type HomeRewardsProps = {
   s: number;
   sy: number;
   onPressFreeCoins: () => void;
-  onPressSpinWheel: () => void;
+  onPressDailyReward: () => void;
+  onPressMoreGames: () => void;
 };
 
 export default function HomeRewards({
   s,
   sy,
   onPressFreeCoins,
-  onPressSpinWheel,
+  onPressDailyReward,
+  onPressMoreGames,
 }: HomeRewardsProps) {
   const box = makeBox(s, sy);
   const txt = makeTxt(s);
 
   return (
     <>
-      {/* Free coins */}
-      <PressableBounce
+      {/* Bottom-Left: Reward Chest + AD + 500 */}
+      <TouchableOpacity
+        accessibilityRole="button"
+        accessibilityLabel="Watch ad reward"
         activeOpacity={0.85}
         onPress={onPressFreeCoins}
-        style={box(10, 1130, 130, 150)}
+        style={box(16, 1102, 168, 174)}
       >
-        <View style={{ alignItems: 'center' }}>
-          <PulseItem maxScale={1.06} duration={900} pauseMs={2200} delay={1100}>
-            <PlayButton width={96 * s} height={78 * s} />
+        <View style={{ alignItems: 'center', justifyContent: 'center' }}>
+          <PulseItem maxScale={1.04} duration={1500} pauseMs={1600}>
+            <Image
+              source={REWARD_CHEST}
+              resizeMode="contain"
+              style={{ width: 144 * s, height: 144 * s }}
+            />
           </PulseItem>
 
-          <View style={{ marginTop: -16 * s }}>
-            <BounceItem height={2.5 * sy} pauseMs={2800} delay={1300}>
-              <CoinStack width={120 * s} height={46 * s} />
+          <View
+            style={{
+              position: 'absolute',
+              left: 0,
+              bottom: 6 * sy,
+            }}
+          >
+            <BounceItem height={2.5 * sy} pauseMs={2600}>
+              <CoinStack width={68 * s} height={42 * sy} />
             </BounceItem>
           </View>
 
           <View
             style={{
-              marginTop: -4 * s,
-              backgroundColor: '#0B3F8F',
+              flexDirection: 'row',
+              alignItems: 'center',
+              backgroundColor: 'rgba(6, 22, 56, 0.92)',
               borderWidth: 2 * s,
               borderColor: GOLD,
-              borderRadius: 8 * s,
-              paddingHorizontal: 8 * s,
+              borderRadius: 16 * s,
+              paddingHorizontal: 10 * s,
+              paddingVertical: 2 * sy,
+              marginTop: -4 * sy,
             }}
           >
-            <Text style={txt(18, '#FFF', { textShadowRadius: 0 })}>
-              +300 COINS
+            <Coin size={24 * s} />
+            <Text
+              style={txt(24, '#FFFFFF', {
+                fontFamily: FONTS.arena,
+                marginLeft: 6 * s,
+              })}
+            >
+              500
             </Text>
           </View>
         </View>
-      </PressableBounce>
+      </TouchableOpacity>
 
-      <View
-        pointerEvents="none"
-        style={box(118, 1152, 36, 36, {
-          borderRadius: 18 * s,
-          backgroundColor: '#D62A2A',
-          borderWidth: 3 * s,
-          borderColor: '#FFF',
-          alignItems: 'center',
-          justifyContent: 'center',
-        })}
-      >
-        <Text style={txt(22, '#FFF', { textShadowRadius: 0 })}>5</Text>
-      </View>
-
-      {/* Footer */}
-      <View
-        pointerEvents="none"
-        style={box(190, 1214, 340, 60, {
-          alignItems: 'center',
-        })}
-      >
-        <Text style={{ fontSize: 30 * s }}>👑</Text>
-
-        <Text style={txt(26, '#FFF')}>
-          © LUDO <Text style={{ color: GOLD }}>DICE</Text>
-          <Text style={txt(20, '#CFE2FF')}> v1.0.0</Text>
-        </Text>
-      </View>
-
-      {/* Spin wheel */}
-      <PressableBounce
+      {/* Bottom-Center: DAILY REWARD */}
+      <TouchableOpacity
+        accessibilityRole="button"
+        accessibilityLabel="Daily Reward"
         activeOpacity={0.85}
-        onPress={onPressSpinWheel}
-        style={box(590, 1140, 120, 135)}
+        onPress={onPressDailyReward}
+        style={box(186, 1122, 310, 152)}
       >
-        <View style={{ alignItems: 'center' }}>
-          <SlowSpinItem duration={7000}>
-            <SpinWheel size={104 * s} />
-          </SlowSpinItem>
+        <Image
+          source={DAILY_REWARD_IMAGE}
+          resizeMode="contain"
+          style={{ width: '100%', height: '100%' }}
+        />
+      </TouchableOpacity>
 
-          <View style={{ marginTop: -10 * s }}>
-            <BounceItem height={2.5 * sy} pauseMs={3000} delay={1500}>
-              <CoinStack width={124 * s} height={46 * s} />
-            </BounceItem>
-          </View>
-        </View>
-      </PressableBounce>
+      {/* Bottom-Right: MORE GAMES (Local Pass & Play) */}
+      <TouchableOpacity
+        accessibilityRole="button"
+        accessibilityLabel="More Games"
+        activeOpacity={0.85}
+        onPress={onPressMoreGames}
+        style={box(488, 1122, 214, 152)}
+      >
+        <Image
+          source={MORE_GAMES_IMAGE}
+          resizeMode="contain"
+          style={{ width: '100%', height: '100%' }}
+        />
+      </TouchableOpacity>
     </>
   );
 }

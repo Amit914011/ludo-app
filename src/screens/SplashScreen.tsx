@@ -19,7 +19,7 @@ import Svg, {
 import { useReducedMotion } from '../components/HomeAnimations';
 
 const BACKGROUND = require('../assets/background.png');
-const LUDO_UI = require('../assets/ludoUI.png');
+const LUDO_UI = require('../assets/Ludo Dice Logo.png');
 
 const CLOSEUP_HOLD_MS = 160;
 const ZOOM_OUT_MS = 1100;
@@ -32,17 +32,21 @@ export const SPLASH_DURATION_MS =
 const SPLASH_BG = '#061638';
 
 type SplashScreenProps = {
+  onFadeStart?: () => void;
   onFinish: () => void;
 };
 
-export default function SplashScreen({ onFinish }: SplashScreenProps) {
+export default function SplashScreen({
+  onFadeStart,
+  onFinish,
+}: SplashScreenProps) {
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion();
 
   const availW = Math.max(1, width);
   const availH = Math.max(1, height - insets.top - insets.bottom);
-  const logoSize = Math.max(180, Math.min(availW * 0.68, availH * 0.42, 330));
+  const logoSize = Math.max(100, Math.min(availW * 0.40, availH * 0.28, 200));
   const extremeCloseUpScale = Number(
     ((Math.max(availW, height) / logoSize) * 1.85).toFixed(2),
   );
@@ -60,6 +64,8 @@ export default function SplashScreen({ onFinish }: SplashScreenProps) {
 
   const finishedRef = useRef(false);
   const startedRef = useRef(false);
+  const onFadeStartRef = useRef(onFadeStart);
+  onFadeStartRef.current = onFadeStart;
   const onFinishRef = useRef(onFinish);
   onFinishRef.current = onFinish;
 
@@ -84,7 +90,10 @@ export default function SplashScreen({ onFinish }: SplashScreenProps) {
       bgScale.setValue(1);
       logoScale.setValue(1);
       lightOpacity.setValue(0);
-      reducedTimer = setTimeout(complete, SPLASH_DURATION_MS);
+      reducedTimer = setTimeout(() => {
+        onFadeStartRef.current?.();
+        complete();
+      }, SPLASH_DURATION_MS);
     } else {
       sequenceAnim = Animated.sequence([
         // 1. Extreme close-up
@@ -150,20 +159,26 @@ export default function SplashScreen({ onFinish }: SplashScreenProps) {
           easing: Easing.out(Easing.quad),
           useNativeDriver: true,
         }),
+      ]);
 
-        // 5. Smooth transition to HomeScreen
-        Animated.timing(containerOpacity, {
+      sequenceAnim.start(({ finished }) => {
+        if (!finished) {
+          return;
+        }
+        // Mount LoadingScreen behind SplashScreen before fading SplashScreen out
+        onFadeStartRef.current?.();
+        const fadeAnim = Animated.timing(containerOpacity, {
           toValue: 0,
           duration: FADE_OUT_MS,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
-        }),
-      ]);
-
-      sequenceAnim.start(({ finished }) => {
-        if (finished) {
-          complete();
-        }
+        });
+        sequenceAnim = fadeAnim;
+        fadeAnim.start(({ finished: fadeDone }) => {
+          if (fadeDone) {
+            complete();
+          }
+        });
       });
     }
 
@@ -316,13 +331,25 @@ export default function SplashScreen({ onFinish }: SplashScreenProps) {
             },
           ]}
         >
-          <Image
-            testID="splash-ludo-ui-image"
-            source={LUDO_UI}
-            resizeMode="contain"
-            style={{ width: logoSize, height: logoSize }}
-            accessibilityLabel="Ludo Dice artwork"
-          />
+          <View
+  style={{
+    width: logoSize,
+    height: logoSize,
+    borderRadius: 24,
+    overflow: 'hidden',
+  }}
+>
+  <Image
+    testID="splash-ludo-ui-image"
+    source={LUDO_UI}
+    resizeMode="contain"
+    style={{
+      width: '100%',
+      height: '100%',
+    }}
+    accessibilityLabel="Ludo Dice artwork"
+  />
+</View>
         </Animated.View>
       </View>
     </Animated.View>

@@ -16,6 +16,7 @@ import HomeScreen, { type HomePendingTarget } from './src/screens/HomeScreen';
 import LoginScreen from './src/screens/LoginScreen';
 import OnboardingScreen from './src/screens/OnboardingScreen';
 import RegisterScreen from './src/screens/RegisterScreen';
+import LoadingScreen from './src/screens/LoadingScreen';
 import SplashScreen from './src/screens/SplashScreen';
 import { ToastProvider } from './src/components/ArenaToast';
 
@@ -68,6 +69,8 @@ function normalizeAuthUser(value: unknown): AuthUser | null {
 
 export default function App() {
   const [showSplash, setShowSplash] = useState(true);
+  const [showLoading, setShowLoading] = useState(false);
+  const [startupReady, setStartupReady] = useState(false);
   const [currentScreen, setCurrentScreen] =
     useState<AppScreen>('home');
 
@@ -86,15 +89,29 @@ export default function App() {
   const [sessionError, setSessionError] =
     useState<string | null>(null);
 
+  const handleSplashFadeStart = useCallback(() => {
+    setShowLoading(true);
+  }, []);
+
   const handleSplashFinish = useCallback(() => {
     setShowSplash(false);
+    setShowLoading(true);
+  }, []);
+
+  const handleLoadingFadeStart = useCallback(() => {
+    setStartupReady(true);
+  }, []);
+
+  const handleLoadingFinish = useCallback(() => {
+    setStartupReady(true);
+    setShowLoading(false);
   }, []);
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener(
       'hardwareBackPress',
       () => {
-        if (showSplash || isLoggingOut) {
+        if (!startupReady || isLoggingOut) {
           return true;
         }
         if (
@@ -116,7 +133,7 @@ export default function App() {
       },
     );
     return () => subscription.remove();
-  }, [currentScreen, isLoggingOut, showSplash]);
+  }, [currentScreen, isLoggingOut, startupReady]);
 
   const onlineCheckLock = useRef(false);
   const authSessionEpochRef = useRef(0);
@@ -562,6 +579,7 @@ export default function App() {
       <ToastProvider>
         <StatusBar hidden barStyle="light-content" />
 
+      {startupReady && (
       <>
         {sessionError !== null && (
           <View style={styles.inlineError}>
@@ -652,6 +670,7 @@ export default function App() {
           />
         )}
       </>
+      )}
 
       {isLoggingOut && (
         <View style={styles.logoutOverlay}>
@@ -662,7 +681,19 @@ export default function App() {
         </View>
       )}
 
-      {showSplash && <SplashScreen onFinish={handleSplashFinish} />}
+      {showLoading && (
+        <LoadingScreen
+          isReady={!isRestoringSession}
+          onFadeStart={handleLoadingFadeStart}
+          onFinish={handleLoadingFinish}
+        />
+      )}
+      {showSplash && (
+        <SplashScreen
+          onFadeStart={handleSplashFadeStart}
+          onFinish={handleSplashFinish}
+        />
+      )}
       </ToastProvider>
     </SafeAreaProvider>
   );

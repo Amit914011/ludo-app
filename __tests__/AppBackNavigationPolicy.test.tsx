@@ -89,7 +89,17 @@ describe('App-Wide One-Step Back Navigation Policy', () => {
     });
   });
 
-  afterEach(() => {
+  let activeTree: ReactTestRenderer.ReactTestRenderer | null = null;
+
+  afterEach(async () => {
+    if (activeTree) {
+      const mounted = activeTree;
+      activeTree = null;
+      await act(async () => {
+        mounted.unmount();
+      });
+    }
+    jest.useRealTimers();
     jest.restoreAllMocks();
   });
 
@@ -101,18 +111,31 @@ describe('App-Wide One-Step Back Navigation Policy', () => {
   };
 
   it('App.tsx: Home -> Login -> Register -> Back goes to Login (1 step), then Back goes to Home', async () => {
+    jest.useFakeTimers();
     jest.spyOn(serviceApi, 'getUserProfileRequest').mockRejectedValue(new Error('No token'));
 
     let tree!: ReactTestRenderer.ReactTestRenderer;
     await act(async () => {
       tree = ReactTestRenderer.create(<App />);
+      activeTree = tree;
+    });
+    await act(async () => {
+      await Promise.resolve();
+      jest.advanceTimersByTime(3500);
+    });
+    await act(async () => {
+      await Promise.resolve();
+      jest.advanceTimersByTime(9000);
+    });
+    await act(async () => {
+      await Promise.resolve();
     });
 
     // Open Login via Online Multiplayer -> Login Now
     const cards = tree.root.findAllByType(GameModeCard);
     expect(cards.length).toBeGreaterThanOrEqual(3);
     await act(async () => {
-      cards[2].props.onPress();
+      cards[1].props.onPress();
     });
     const loginNowBtn = tree.root
       .findAll(n => typeof n.props?.onPress === 'function')
@@ -146,6 +169,7 @@ describe('App-Wide One-Step Back Navigation Policy', () => {
 
     await act(async () => {
       tree.unmount();
+      activeTree = null;
     });
   });
 
@@ -178,6 +202,7 @@ describe('App-Wide One-Step Back Navigation Policy', () => {
 
     await act(async () => {
       tree.unmount();
+      activeTree = null;
     });
   });
 
@@ -229,6 +254,7 @@ describe('App-Wide One-Step Back Navigation Policy', () => {
 
     await act(async () => {
       tree.unmount();
+      activeTree = null;
     });
   });
 
@@ -276,6 +302,7 @@ describe('App-Wide One-Step Back Navigation Policy', () => {
 
     await act(async () => {
       tree.unmount();
+      activeTree = null;
     });
   });
 });

@@ -167,11 +167,15 @@ describe('Reference-Matched LoginScreen', () => {
       email: 'hero@example.com',
       password: 'secret123',
     });
-    expect(onLoginSuccess).toHaveBeenCalledWith('jwt_tok', {
-      _id: 'u1',
-      username: 'hero',
-      email: 'hero@example.com',
-    });
+    expect(onLoginSuccess).toHaveBeenCalledWith(
+      'jwt_tok',
+      {
+        _id: 'u1',
+        username: 'hero',
+        email: 'hero@example.com',
+      },
+      undefined,
+    );
 
     // Failed login shows error state and allows dismissing to retry
     loginSpy.mockRejectedValueOnce(new Error('Invalid credentials'));

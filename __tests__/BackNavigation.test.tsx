@@ -16,10 +16,16 @@ jest.mock('react-native-svg', () => {
     default: MockSvg,
     Circle: 'Circle',
     Defs: 'Defs',
+    Ellipse: 'Ellipse',
+    G: 'G',
+    Line: 'Line',
     LinearGradient: 'LinearGradient',
     Path: 'Path',
+    Polygon: 'Polygon',
+    RadialGradient: 'RadialGradient',
     Rect: 'Rect',
     Stop: 'Stop',
+    Text: 'Text',
   };
 });
 

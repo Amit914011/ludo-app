@@ -9,6 +9,7 @@ import PlayerSelectionScreen from '../src/screens/PlayerSelectionScreen';
 import GameScreen from '../src/screens/GameScreen';
 import OnlineLobbyScreen from '../src/screens/OnlineLobbyScreen';
 import GameModeCard from '../src/components/home/GameModeCard';
+import { LOADING_MAX_WAIT_MS } from '../src/screens/LoadingScreen';
 import { SPLASH_DURATION_MS } from '../src/screens/SplashScreen';
 import * as serviceApi from '../src/services/serviceApi';
 import * as socialApi from '../src/services/socialApi';
@@ -146,6 +147,9 @@ describe('Home Screen 4-Card Navigation Flow', () => {
     await ReactTestRenderer.act(async () => {
       jest.advanceTimersByTime(SPLASH_DURATION_MS + 500);
     });
+    await ReactTestRenderer.act(async () => {
+      jest.advanceTimersByTime(LOADING_MAX_WAIT_MS + 800);
+    });
 
     const home = renderer.root.findByType(HomeScreen);
     expect(home).toBeTruthy();
@@ -154,9 +158,9 @@ describe('Home Screen 4-Card Navigation Flow', () => {
     expect(cards).toHaveLength(4);
     expect(cards.map(c => c.props.title)).toEqual([
       'COMPUTER',
-      'LOCAL\nMULTIPLAYER',
       'ONLINE\nMULTIPLAYER',
       'PLAY WITH\nFRIENDS',
+      'Private\nRoom',
     ]);
 
     // Card 1: Computer -> PlayerSelectionScreen -> GameScreen
@@ -180,10 +184,10 @@ describe('Home Screen 4-Card Navigation Flow', () => {
     });
     expect(renderer.root.findByType(HomeScreen)).toBeTruthy();
 
-    // Card 2: Local Multiplayer -> PlayerSelectionScreen -> GameScreen
-    const cardsAfterHome = renderer.root.findAllByType(GameModeCard);
+    // More Games -> Local Multiplayer -> PlayerSelectionScreen -> GameScreen
+    const moreGamesBtn = renderer.root.findByProps({ accessibilityLabel: 'More Games' });
     await ReactTestRenderer.act(async () => {
-      cardsAfterHome[1].props.onPress();
+      moreGamesBtn.props.onPress();
     });
     const localSelection = renderer.root.findByType(PlayerSelectionScreen);
     expect(localSelection.props.mode).toBe('local');
@@ -259,12 +263,15 @@ describe('Home Screen 4-Card Navigation Flow', () => {
     await ReactTestRenderer.act(async () => {
       jest.advanceTimersByTime(SPLASH_DURATION_MS + 500);
     });
+    await ReactTestRenderer.act(async () => {
+      jest.advanceTimersByTime(LOADING_MAX_WAIT_MS + 800);
+    });
 
     const cards = renderer.root.findAllByType(GameModeCard);
 
-    // Tap Card 3 (Online Multiplayer) while unauthenticated -> shows Login Required popup
+    // Tap Card 2 (Online Multiplayer) while unauthenticated -> shows Login Required popup
     await ReactTestRenderer.act(async () => {
-      cards[2].props.onPress();
+      cards[1].props.onPress();
     });
     expect(
       renderer.root.findByProps({ testID: 'login-required-modal' }),
@@ -280,9 +287,9 @@ describe('Home Screen 4-Card Navigation Flow', () => {
     expect(renderer.root.findAllByType(LoginScreen)).toHaveLength(0);
     expect(renderer.root.findByType(HomeScreen)).toBeTruthy();
 
-    // Tap Card 3 again -> Login Now -> opens LoginScreen
+    // Tap Card 2 again -> Login Now -> opens LoginScreen
     await ReactTestRenderer.act(async () => {
-      renderer.root.findAllByType(GameModeCard)[2].props.onPress();
+      renderer.root.findAllByType(GameModeCard)[1].props.onPress();
     });
     await ReactTestRenderer.act(async () => {
       renderer.root
@@ -413,10 +420,13 @@ describe('Home Screen 4-Card Navigation Flow', () => {
     await ReactTestRenderer.act(async () => {
       jest.advanceTimersByTime(SPLASH_DURATION_MS + 500);
     });
+    await ReactTestRenderer.act(async () => {
+      jest.advanceTimersByTime(LOADING_MAX_WAIT_MS + 800);
+    });
 
     const cards = renderer.root.findAllByType(GameModeCard);
     await ReactTestRenderer.act(async () => {
-      cards[2].props.onPress();
+      cards[1].props.onPress();
     });
 
     const lobby = renderer.root.findByType(OnlineLobbyScreen);
@@ -430,11 +440,12 @@ describe('Home Screen 4-Card Navigation Flow', () => {
 
     const cardsOnHome = renderer.root.findAllByType(GameModeCard);
     expect(cardsOnHome.map(c => c.props.subtitle)).toEqual([
-      'Play vs AI',
-      'Pass & Play',
-      '12 Online',
-      '1 Friends Online',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
     ]);
+    expect(cardsOnHome[3].props.badgeCount).toBe(1);
 
     await ReactTestRenderer.act(async () => {
       renderer.unmount();
@@ -516,7 +527,9 @@ describe('Home Screen 4-Card Navigation Flow', () => {
       const cards = renderer.root.findAllByType(GameModeCard);
       expect(cards).toHaveLength(4);
 
-      const availH = height - 24 - 16;
+      const rawAvailH = height - 24 - 16;
+      const navReserve = width > rawAvailH ? 0 : 66;
+      const availH = rawAvailH - navReserve;
       const rootViews = renderer.root.findAllByType(RN.View);
       const stage = rootViews.find(
         v =>
@@ -705,7 +718,7 @@ describe('Home Screen 4-Card Navigation Flow', () => {
     });
     await flushMicrotasks();
 
-    const onlineCard = renderer.root.findAllByType(GameModeCard)[2];
+    const onlineCard = renderer.root.findAllByType(GameModeCard)[1];
     await ReactTestRenderer.act(async () => {
       onlineCard.props.onPress();
     });
@@ -747,5 +760,5 @@ describe('Home Screen 4-Card Navigation Flow', () => {
     await ReactTestRenderer.act(async () => {
       renderer.unmount();
     });
-  });
+  }, 30000);
 });

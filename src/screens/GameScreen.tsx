@@ -30,11 +30,11 @@ import TokenFinishBurst, {
   type TokenFinishEvent,
 } from '../components/TokenFinishBurst';
 import ExitConfirmationModal from '../components/ExitConfirmationModal';
+import { DEFAULT_DICE_FACE } from '../components/Dice';
 import {
-  DEFAULT_DICE_FACE,
-  DICE_LAND_MS,
-  DICE_SPIN_MS,
-} from '../components/Dice';
+  OFFLINE_DICE_LAND_MS,
+  OFFLINE_DICE_SPIN_MS,
+} from '../components/OfflineDice';
 import LudoBoard from '../components/LudoBoard';
 import PlayerPanel from '../components/PlayerPanel';
 import BoardToken, {
@@ -447,7 +447,7 @@ export default function GameScreen({
         fetchDice
           ? fetchDice()
           : Promise.resolve(Math.floor(Math.random() * 6) + 1),
-        wait(DICE_SPIN_MS),
+        wait(OFFLINE_DICE_SPIN_MS),
       ]);
       if (!Number.isInteger(v) || v < 1 || v > 6) {
         throw new Error('Invalid dice value');
@@ -486,7 +486,7 @@ export default function GameScreen({
     diceSoundStopTimerRef.current = setTimeout(() => {
       diceSoundStopTimerRef.current = null;
       stopDiceRollSound();
-    }, DICE_LAND_MS);
+    }, OFFLINE_DICE_LAND_MS);
 
     await wait(SETTLE_WAIT);
     if (!mounted.current || epoch !== moveEpochRef.current) {

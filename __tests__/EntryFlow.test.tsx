@@ -3,21 +3,24 @@
  */
 
 import React from 'react';
+import { Dimensions } from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
 import * as Keychain from 'react-native-keychain';
 import App from '../App';
-import EntryScreen from '../src/screens/EntryScreen';
+import GameModeCard from '../src/components/home/GameModeCard';
 import HomeScreen from '../src/screens/HomeScreen';
+import LoadingScreen from '../src/screens/LoadingScreen';
 import LoginScreen from '../src/screens/LoginScreen';
 import OnboardingScreen from '../src/screens/OnboardingScreen';
 import PlayerSelectionScreen from '../src/screens/PlayerSelectionScreen';
+import SplashScreen from '../src/screens/SplashScreen';
 import { ApiRequestError } from '../src/services/api';
-import * as serviceApi from '../src/services/serviceApi';
 import * as authStorage from '../src/services/authStorage';
 import {
   getPreferredEntryMode,
   savePreferredEntryMode,
 } from '../src/services/entryModeStorage';
+import * as serviceApi from '../src/services/serviceApi';
 
 jest.mock('react-native-svg', () => {
   const MockSvg = 'Svg';
@@ -44,6 +47,7 @@ jest.mock('react-native-safe-area-context', () => {
   return {
     SafeAreaView: View,
     SafeAreaProvider: View,
+    useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
   };
 });
 
@@ -64,6 +68,7 @@ jest.mock('../src/services/realtimeClient', () => ({
     onMatchState: jest.fn(() => () => {}),
     onMatchFinished: jest.fn(() => () => {}),
     onMatchPlayerStatus: jest.fn(() => () => {}),
+    onPresenceStats: jest.fn(() => () => {}),
   },
 }));
 
@@ -74,114 +79,105 @@ const flushMicrotasks = async () => {
   });
 };
 
-describe('Offline / Online Entry Flow', () => {
+const advanceStartup = async () => {
+  await flushMicrotasks();
+  await ReactTestRenderer.act(async () => {
+    jest.advanceTimersByTime(3500);
+  });
+  await flushMicrotasks();
+  await ReactTestRenderer.act(async () => {
+    jest.advanceTimersByTime(9000);
+  });
+  await flushMicrotasks();
+};
+
+describe('Startup, Auth & Home Entry Flow', () => {
+  let activeRenderer: ReactTestRenderer.ReactTestRenderer | null = null;
+
   beforeEach(() => {
     jest.useFakeTimers();
     jest.clearAllMocks();
+    activeRenderer = null;
     (Keychain.getGenericPassword as jest.Mock).mockResolvedValue(false);
     (Keychain.setGenericPassword as jest.Mock).mockResolvedValue({
-      service: 'com.ludoarena.entryMode',
+      service: 'com.ludoarena.auth',
       storage: 'Keychain',
     });
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    if (activeRenderer) {
+      const toUnmount = activeRenderer;
+      activeRenderer = null;
+      await ReactTestRenderer.act(async () => {
+        toUnmount.unmount();
+      });
+    }
     jest.useRealTimers();
     jest.restoreAllMocks();
   });
 
-  test('fresh launch renders EntryScreen without calling backend session validation', async () => {
+  test('fresh launch transitions SplashScreen -> LoadingScreen -> HomeScreen without calling backend session validation', async () => {
     const profileSpy = jest.spyOn(serviceApi, 'getUserProfileRequest');
 
-    let renderer!: ReactTestRenderer.ReactTestRenderer;
     await ReactTestRenderer.act(async () => {
-      renderer = ReactTestRenderer.create(<App />);
+      activeRenderer = ReactTestRenderer.create(<App />);
     });
     await flushMicrotasks();
 
-    const entry = renderer.root.findByType(EntryScreen);
-    expect(entry).toBeTruthy();
-    expect(profileSpy).not.toHaveBeenCalled();
-
-    const texts = renderer.root
-      .findAll(n => typeof n.props?.children === 'string')
-      .map(n => n.props.children);
-    expect(texts).toContain('Play Offline');
-    expect(texts).toContain(
-      'Play anytime, even without an internet connection.',
-    );
-    expect(texts).toContain('Play Online');
-    expect(texts).toContain('Sign in to access the online experience.');
+    expect(activeRenderer!.root.findByType(SplashScreen)).toBeTruthy();
 
     await ReactTestRenderer.act(async () => {
-      renderer.unmount();
+      jest.advanceTimersByTime(3500);
     });
+    await flushMicrotasks();
+    expect(activeRenderer!.root.findByType(LoadingScreen)).toBeTruthy();
+
+    await ReactTestRenderer.act(async () => {
+      jest.advanceTimersByTime(9000);
+    });
+    await flushMicrotasks();
+
+    const home = activeRenderer!.root.findByType(HomeScreen);
+    expect(home.props.entryMode).toBe('offline');
+    expect(home.props.user).toBeNull();
+    expect(profileSpy).not.toHaveBeenCalled();
   }, 30000);
 
-  test('Play Offline enters HomeScreen immediately without auth, supports Local/Computer navigation, and switches back without logging out', async () => {
+  test('unauthenticated HomeScreen supports Computer offline navigation and returns without clearing auth', async () => {
     const profileSpy = jest
       .spyOn(serviceApi, 'getUserProfileRequest')
       .mockRejectedValue(new Error('Network unavailable'));
     const clearAuthSpy = jest.spyOn(authStorage, 'clearSavedAuthToken');
 
-    let renderer!: ReactTestRenderer.ReactTestRenderer;
     await ReactTestRenderer.act(async () => {
-      renderer = ReactTestRenderer.create(<App />);
+      activeRenderer = ReactTestRenderer.create(<App />);
+    });
+    await advanceStartup();
+
+    const computerCard = activeRenderer!.root
+      .findAllByType(GameModeCard)
+      .find(c => c.props.title === 'COMPUTER')!;
+
+    await ReactTestRenderer.act(async () => {
+      computerCard.props.onPress();
     });
     await flushMicrotasks();
 
-    const offlineBtn = renderer.root.findByProps({
-      accessibilityLabel: 'Play Offline',
-    });
+    const selection = activeRenderer!.root.findByType(PlayerSelectionScreen);
+    expect(selection.props.mode).toBe('computer');
 
     await ReactTestRenderer.act(async () => {
-      offlineBtn.props.onPress();
+      selection.props.onBack();
     });
     await flushMicrotasks();
 
+    expect(activeRenderer!.root.findByType(HomeScreen)).toBeTruthy();
     expect(profileSpy).not.toHaveBeenCalled();
-    const home = renderer.root.findByType(HomeScreen);
-    expect(home.props.user).toBeNull();
-    expect(home.props.entryMode).toBe('offline');
-
-    // Mode switch button returns to EntryScreen without clearing auth tokens
-    const switchBtn = renderer.root.findByProps({
-      accessibilityLabel: 'Switch Mode',
-    });
-    await ReactTestRenderer.act(async () => {
-      switchBtn.props.onPress();
-    });
-    await flushMicrotasks();
-
-    expect(renderer.root.findByType(EntryScreen)).toBeTruthy();
     expect(clearAuthSpy).not.toHaveBeenCalled();
-
-    // Re-enter offline and navigate to PlayerSelectionScreen
-    await ReactTestRenderer.act(async () => {
-      renderer.root
-        .findByProps({ accessibilityLabel: 'Play Offline' })
-        .props.onPress();
-    });
-    await flushMicrotasks();
-
-    const computerText = renderer.root.find(
-      n => n.props?.children === 'COMPUTER',
-    );
-    let node: ReactTestRenderer.ReactTestInstance | null = computerText;
-    while (node && typeof node.props?.onPress !== 'function') {
-      node = node.parent;
-    }
-    await ReactTestRenderer.act(async () => {
-      node!.props.onPress();
-    });
-    expect(renderer.root.findByType(PlayerSelectionScreen)).toBeTruthy();
-
-    await ReactTestRenderer.act(async () => {
-      renderer.unmount();
-    });
   }, 30000);
 
-  test('Play Online opens LoginScreen when no session token exists, even if offline was previously saved', async () => {
+  test('tapping Online Multiplayer without a saved token routes to LoginScreen, even if offline was previously saved', async () => {
     (Keychain.getGenericPassword as jest.Mock).mockImplementation(
       async (opts?: { service?: string }) => {
         if (opts?.service === 'com.ludoarena.entryMode') {
@@ -191,31 +187,37 @@ describe('Offline / Online Entry Flow', () => {
       },
     );
 
-    let renderer!: ReactTestRenderer.ReactTestRenderer;
     await ReactTestRenderer.act(async () => {
-      renderer = ReactTestRenderer.create(<App />);
+      activeRenderer = ReactTestRenderer.create(<App />);
     });
-    await flushMicrotasks();
+    await advanceStartup();
 
-    expect(renderer.root.findByType(EntryScreen).props.preferredMode).toBe(
-      'offline',
-    );
+    const onlineCard = activeRenderer!.root
+      .findAllByType(GameModeCard)
+      .find(c => c.props.title === 'ONLINE\nMULTIPLAYER')!;
 
     await ReactTestRenderer.act(async () => {
-      renderer.root
-        .findByProps({ accessibilityLabel: 'Play Online' })
+      onlineCard.props.onPress();
+    });
+    await ReactTestRenderer.act(async () => {
+      activeRenderer!.root
+        .findByProps({ testID: 'login-required-confirm-btn' })
         .props.onPress();
     });
     await flushMicrotasks();
 
-    expect(renderer.root.findByType(LoginScreen)).toBeTruthy();
+    const login = activeRenderer!.root.findByType(LoginScreen);
+    expect(login).toBeTruthy();
 
     await ReactTestRenderer.act(async () => {
-      renderer.unmount();
+      login.props.onGuestPress();
     });
+    await flushMicrotasks();
+
+    expect(activeRenderer!.root.findByType(HomeScreen)).toBeTruthy();
   }, 30000);
 
-  test('Play Online validates saved token and opens authenticated HomeScreen; network error still allows Play Offline', async () => {
+  test('saved token validates on startup; network error preserves token and keeps offline Computer mode accessible', async () => {
     (Keychain.getGenericPassword as jest.Mock).mockImplementation(
       async (opts?: { service?: string }) => {
         if (opts?.service === 'com.ludoarena.auth') {
@@ -225,57 +227,56 @@ describe('Offline / Online Entry Flow', () => {
       },
     );
 
+    const clearAuthSpy = jest.spyOn(authStorage, 'clearSavedAuthToken');
     const profileSpy = jest
       .spyOn(serviceApi, 'getUserProfileRequest')
-      .mockRejectedValueOnce(new Error('Network request failed'))
-      .mockResolvedValueOnce({
-        success: true,
-        data: {
-          user: {
-            _id: 'u1',
-            username: 'hero',
-            email: 'hero@example.com',
-          },
+      .mockRejectedValueOnce(new Error('Network request failed'));
+
+    await ReactTestRenderer.act(async () => {
+      activeRenderer = ReactTestRenderer.create(<App />);
+    });
+    await advanceStartup();
+
+    expect(profileSpy).toHaveBeenCalledTimes(1);
+    expect(clearAuthSpy).not.toHaveBeenCalled();
+    const offlineHome = activeRenderer!.root.findByType(HomeScreen);
+    expect(offlineHome.props.entryMode).toBe('offline');
+
+    const computerCard = activeRenderer!.root
+      .findAllByType(GameModeCard)
+      .find(c => c.props.title === 'COMPUTER')!;
+    await ReactTestRenderer.act(async () => {
+      computerCard.props.onPress();
+    });
+    expect(activeRenderer!.root.findByType(PlayerSelectionScreen)).toBeTruthy();
+
+    await ReactTestRenderer.act(async () => {
+      activeRenderer!.unmount();
+    });
+    activeRenderer = null;
+
+    // Valid token succeeds on startup -> opens authenticated HomeScreen
+    profileSpy.mockResolvedValueOnce({
+      success: true,
+      data: {
+        user: {
+          _id: 'u1',
+          username: 'hero',
+          email: 'hero@example.com',
+          onboardingCompleted: true,
         },
-      } as never);
+      },
+    } as never);
 
-    let renderer!: ReactTestRenderer.ReactTestRenderer;
     await ReactTestRenderer.act(async () => {
-      renderer = ReactTestRenderer.create(<App />);
+      activeRenderer = ReactTestRenderer.create(<App />);
     });
-    await flushMicrotasks();
-
-    // First Online attempt fails due to network error -> stays on EntryScreen with error
-    await ReactTestRenderer.act(async () => {
-      renderer.root
-        .findByProps({ accessibilityLabel: 'Play Online' })
-        .props.onPress();
-    });
-    await flushMicrotasks();
-
-    const entry = renderer.root.findByType(EntryScreen);
-    expect(entry.props.onlineError).toBe('Network request failed');
-    // Offline remains immediately accessible
-    expect(
-      renderer.root.findByProps({ accessibilityLabel: 'Play Offline' }),
-    ).toBeTruthy();
-
-    // Retry Online succeeds -> opens authenticated HomeScreen
-    await ReactTestRenderer.act(async () => {
-      renderer.root
-        .findByProps({ accessibilityLabel: 'Retry Online Connection' })
-        .props.onPress();
-    });
-    await flushMicrotasks();
+    await advanceStartup();
 
     expect(profileSpy).toHaveBeenCalledTimes(2);
-    const home = renderer.root.findByType(HomeScreen);
-    expect(home.props.entryMode).toBe('online');
-    expect(home.props.user?.username).toBe('hero');
-
-    await ReactTestRenderer.act(async () => {
-      renderer.unmount();
-    });
+    const onlineHome = activeRenderer!.root.findByType(HomeScreen);
+    expect(onlineHome.props.entryMode).toBe('online');
+    expect(onlineHome.props.user?.username).toBe('hero');
   }, 30000);
 
   test('entryModeStorage saves valid modes and falls back safely on invalid or failing storage', async () => {
@@ -298,86 +299,115 @@ describe('Offline / Online Entry Flow', () => {
     expect(await getPreferredEntryMode()).toBeNull();
   });
 
-  test('HomeScreen shows only Offline options in offline mode and only Online options in online mode', () => {
-    const getTitles = (root: ReactTestRenderer.ReactTestInstance) =>
-      root
-        .findAll(n => typeof n.props?.children === 'string')
-        .map(n => n.props.children as string);
+  test('HomeScreen renders all 4 GameModeCards in both modes and gates online cards behind onRequireAuth only when offline', () => {
+    const onRequireAuth = jest.fn();
 
-    let renderer!: ReactTestRenderer.ReactTestRenderer;
     ReactTestRenderer.act(() => {
-      renderer = ReactTestRenderer.create(
+      activeRenderer = ReactTestRenderer.create(
         <HomeScreen
           user={null}
           entryMode="offline"
+          onRequireAuth={onRequireAuth}
           onLogout={jest.fn()}
-          onSwitchMode={jest.fn()}
         />,
       );
     });
 
-    const offlineTexts = getTitles(renderer.root);
-    expect(offlineTexts).toContain('COMPUTER');
-    expect(offlineTexts).toContain('LOCAL\nMULTIPLAYER');
-    expect(offlineTexts).not.toContain('ONLINE\nMULTIPLAYER');
-    expect(offlineTexts).not.toContain('PLAY WITH\nFRIENDS');
+    const offlineTitles = activeRenderer!.root
+      .findAllByType(GameModeCard)
+      .map(c => c.props.title as string);
+    expect(offlineTitles).toEqual([
+      'COMPUTER',
+      'ONLINE\nMULTIPLAYER',
+      'PLAY WITH\nFRIENDS',
+      'Private\nRoom',
+    ]);
 
-    // Switching to online mode immediately updates visible cards
+    const offlineOnlineCard = activeRenderer!.root
+      .findAllByType(GameModeCard)
+      .find(c => c.props.title === 'ONLINE\nMULTIPLAYER')!;
     ReactTestRenderer.act(() => {
-      renderer.update(
+      offlineOnlineCard.props.onPress();
+    });
+    ReactTestRenderer.act(() => {
+      activeRenderer!.root
+        .findByProps({ testID: 'login-required-confirm-btn' })
+        .props.onPress();
+    });
+    expect(onRequireAuth).toHaveBeenCalledWith('onlineQuickMatch');
+
+    onRequireAuth.mockClear();
+
+    // Switching to online mode keeps all 4 cards and stops gating Online Multiplayer
+    ReactTestRenderer.act(() => {
+      activeRenderer!.update(
         <HomeScreen
-          user={{ username: 'hero' }}
+          user={{ _id: 'u1', username: 'hero', email: 'hero@example.com' }}
           entryMode="online"
+          accessToken="valid-token"
+          onRequireAuth={onRequireAuth}
           onLogout={jest.fn()}
-          onSwitchMode={jest.fn()}
         />,
       );
     });
 
-    const onlineTexts = getTitles(renderer.root);
-    expect(onlineTexts).toContain('ONLINE\nMULTIPLAYER');
-    expect(onlineTexts).toContain('PLAY WITH\nFRIENDS');
-    expect(onlineTexts).not.toContain('COMPUTER');
-    expect(onlineTexts).not.toContain('LOCAL\nMULTIPLAYER');
+    const onlineTitles = activeRenderer!.root
+      .findAllByType(GameModeCard)
+      .map(c => c.props.title as string);
+    expect(onlineTitles).toEqual([
+      'COMPUTER',
+      'ONLINE\nMULTIPLAYER',
+      'PLAY WITH\nFRIENDS',
+      'Private\nRoom',
+    ]);
 
+    const onlineOnlineCard = activeRenderer!.root
+      .findAllByType(GameModeCard)
+      .find(c => c.props.title === 'ONLINE\nMULTIPLAYER')!;
     ReactTestRenderer.act(() => {
-      renderer.unmount();
+      onlineOnlineCard.props.onPress();
     });
+    expect(onRequireAuth).not.toHaveBeenCalled();
   });
 
-  test('Online HomeScreen Logout button opens Confirm Logout popup; Stay cancels and Logout confirms once', async () => {
+  test('Landscape HomeScreen Logout button opens Confirm Logout popup; Stay cancels and Logout confirms once', async () => {
+    jest.spyOn(Dimensions, 'get').mockReturnValue({
+      width: 844,
+      height: 390,
+      scale: 2,
+      fontScale: 1,
+    });
     const onLogout = jest.fn().mockResolvedValue(undefined);
 
-    let renderer!: ReactTestRenderer.ReactTestRenderer;
     ReactTestRenderer.act(() => {
-      renderer = ReactTestRenderer.create(
+      activeRenderer = ReactTestRenderer.create(
         <HomeScreen
-          user={{ username: 'hero' }}
+          user={{ _id: 'u1', username: 'hero', email: 'hero@example.com' }}
           entryMode="online"
+          accessToken="valid-token"
           onLogout={onLogout}
-          onSwitchMode={jest.fn()}
         />,
       );
     });
 
-    // Press Logout button on HomeScreen -> opens confirmation modal
+    // Press Logout button on landscape HomeScreen -> opens confirmation modal
     ReactTestRenderer.act(() => {
-      renderer.root
+      activeRenderer!.root
         .findByProps({ accessibilityLabel: 'Logout' })
         .props.onPress();
     });
 
     expect(onLogout).not.toHaveBeenCalled();
-    const texts = renderer.root
+    const texts = activeRenderer!.root
       .findAll(n => typeof n.props?.children === 'string')
       .map(n => n.props.children as string);
     expect(texts).toContain('Confirm Logout');
     expect(texts).toContain(
-      'Are you sure you want to log out of Ludo Arena?',
+      'Are you sure you want to log out of Ludo Dice?',
     );
 
     // Press Stay -> closes modal without calling onLogout
-    const stayBtn = renderer.root
+    const stayBtn = activeRenderer!.root
       .findAllByProps({ accessibilityLabel: 'Stay' })
       .find(n => typeof n.props?.onPress === 'function')!;
     ReactTestRenderer.act(() => {
@@ -387,12 +417,12 @@ describe('Offline / Online Entry Flow', () => {
 
     // Open again and confirm Logout -> invokes onLogout once
     ReactTestRenderer.act(() => {
-      renderer.root
+      activeRenderer!.root
         .findByProps({ accessibilityLabel: 'Logout' })
         .props.onPress();
     });
 
-    const confirmBtns = renderer.root
+    const confirmBtns = activeRenderer!.root
       .findAllByProps({ accessibilityLabel: 'Logout' })
       .filter(n => typeof n.props?.onPress === 'function');
     const modalLogoutBtn = confirmBtns[confirmBtns.length - 1];
@@ -403,10 +433,6 @@ describe('Offline / Online Entry Flow', () => {
     });
 
     expect(onLogout).toHaveBeenCalledTimes(1);
-
-    ReactTestRenderer.act(() => {
-      renderer.unmount();
-    });
   });
 
   test('Online user with onboardingCompleted=false routes to OnboardingScreen, requires Terms, and opens HomeScreen on completion', async () => {
@@ -444,32 +470,22 @@ describe('Offline / Online Entry Flow', () => {
             username: 'newplayer',
             displayName: 'Arena Star',
             email: 'new@example.com',
-            avatar: 'royal',
-            countryCode: 'IN',
             onboardingCompleted: true,
           },
         },
       } as never);
 
-    let renderer!: ReactTestRenderer.ReactTestRenderer;
     await ReactTestRenderer.act(async () => {
-      renderer = ReactTestRenderer.create(<App />);
+      activeRenderer = ReactTestRenderer.create(<App />);
     });
-    await flushMicrotasks();
+    await advanceStartup();
 
-    await ReactTestRenderer.act(async () => {
-      renderer.root
-        .findByProps({ accessibilityLabel: 'Play Online' })
-        .props.onPress();
-    });
-    await flushMicrotasks();
-
-    const onboarding = renderer.root.findByType(OnboardingScreen);
+    const onboarding = activeRenderer!.root.findByType(OnboardingScreen);
     expect(onboarding.props.user.playerId).toBe('LA-7K9M2P');
 
     // Trying to continue without accepting Terms shows error and does not call API
     await ReactTestRenderer.act(async () => {
-      renderer.root
+      activeRenderer!.root
         .findByProps({ accessibilityLabel: 'Continue to Online Home' })
         .props.onPress();
     });
@@ -477,16 +493,16 @@ describe('Offline / Online Entry Flow', () => {
 
     // Update name, accept terms, and submit -> navigates to HomeScreen
     await ReactTestRenderer.act(async () => {
-      renderer.root
+      activeRenderer!.root
         .findByProps({ accessibilityLabel: 'Display Name' })
         .props.onChangeText('Arena Star');
-      renderer.root
+      activeRenderer!.root
         .findByProps({ accessibilityLabel: 'Accept Terms and Privacy Policy' })
         .props.onPress();
     });
 
     await ReactTestRenderer.act(async () => {
-      renderer.root
+      activeRenderer!.root
         .findByProps({ accessibilityLabel: 'Continue to Online Home' })
         .props.onPress();
     });
@@ -500,16 +516,12 @@ describe('Offline / Online Entry Flow', () => {
         completeOnboarding: true,
       }),
     );
-    const home = renderer.root.findByType(HomeScreen);
+    const home = activeRenderer!.root.findByType(HomeScreen);
     expect(home.props.entryMode).toBe('online');
     expect(home.props.user?.displayName).toBe('Arena Star');
+  }, 30000);
 
-    await ReactTestRenderer.act(() => {
-      renderer.unmount();
-    });
-  });
-
-  test('Expired session (401) clears saved token, routes to LoginScreen, and guards against rapid double Play Online taps', async () => {
+  test('Expired session (401) on startup clears saved token and keeps HomeScreen unauthenticated until Online Multiplayer routes to LoginScreen', async () => {
     (Keychain.getGenericPassword as jest.Mock).mockImplementation(
       async (opts?: { service?: string }) => {
         if (opts?.service === 'com.ludoarena.auth') {
@@ -524,28 +536,32 @@ describe('Offline / Online Entry Flow', () => {
       .mockRejectedValue(new ApiRequestError('Session expired', 401));
     const clearAuthSpy = jest.spyOn(authStorage, 'clearSavedAuthToken');
 
-    let renderer!: ReactTestRenderer.ReactTestRenderer;
     await ReactTestRenderer.act(async () => {
-      renderer = ReactTestRenderer.create(<App />);
+      activeRenderer = ReactTestRenderer.create(<App />);
     });
-    await flushMicrotasks();
-
-    const onlineBtn = renderer.root.findByProps({
-      accessibilityLabel: 'Play Online',
-    });
-
-    await ReactTestRenderer.act(async () => {
-      onlineBtn.props.onPress();
-      onlineBtn.props.onPress();
-    });
-    await flushMicrotasks();
+    await advanceStartup();
 
     expect(profileSpy).toHaveBeenCalledTimes(1);
     expect(clearAuthSpy).toHaveBeenCalledTimes(1);
-    expect(renderer.root.findByType(LoginScreen)).toBeTruthy();
 
-    await ReactTestRenderer.act(() => {
-      renderer.unmount();
+    const home = activeRenderer!.root.findByType(HomeScreen);
+    expect(home.props.entryMode).toBe('offline');
+    expect(home.props.user).toBeNull();
+
+    const onlineCard = activeRenderer!.root
+      .findAllByType(GameModeCard)
+      .find(c => c.props.title === 'ONLINE\nMULTIPLAYER')!;
+
+    await ReactTestRenderer.act(async () => {
+      onlineCard.props.onPress();
     });
-  });
+    await ReactTestRenderer.act(async () => {
+      activeRenderer!.root
+        .findByProps({ testID: 'login-required-confirm-btn' })
+        .props.onPress();
+    });
+    await flushMicrotasks();
+
+    expect(activeRenderer!.root.findByType(LoginScreen)).toBeTruthy();
+  }, 30000);
 });

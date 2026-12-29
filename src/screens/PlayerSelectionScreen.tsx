@@ -17,13 +17,18 @@ import Svg, {
   LinearGradient,
   Path,
   RadialGradient,
-  Rect,
   Stop,
 } from 'react-native-svg';
 import { FONTS } from '../theme/typography';
 
 const BACKGROUND = require('../assets/background.png');
 const LUDO_IMAGE = require('../assets/ludoUI.png');
+
+const PLAYER_ICONS: Record<2 | 3 | 4, ReturnType<typeof require>> = {
+  2: require('../assets/Player Icon/Player 2.png'),
+  3: require('../assets/Player Icon/Player 3.png'),
+  4: require('../assets/Player Icon/Player 4.png'),
+};
 
 type PlayerColor = 'blue' | 'red' | 'green' | 'yellow';
 
@@ -32,7 +37,7 @@ type Props = {
   onBack: () => void;
   onStart: (
     mode: 'computer' | 'local',
-    players: 2 | 4,
+    players: 2 | 3 | 4,
     color: PlayerColor,
   ) => void;
 };
@@ -122,33 +127,14 @@ const BackIcon = ({ size }: { size: number }) => (
   </Svg>
 );
 
-/* ---------- Blue panel with radial glow ---------- */
+/* ---------- Transparent gold-bordered panel ---------- */
 const Panel = ({
   children,
   style,
 }: {
   children: React.ReactNode;
   style?: any;
-}) => (
-  <View style={[styles.panel, style]}>
-    <Svg
-      width="100%"
-      height="100%"
-      preserveAspectRatio="none"
-      style={StyleSheet.absoluteFill}
-    >
-      <Defs>
-        <RadialGradient id="panelGlow" cx="0.5" cy="0.5" r="0.75">
-          <Stop offset="0" stopColor="#0B5CD6" />
-          <Stop offset="0.7" stopColor="#063C93" />
-          <Stop offset="1" stopColor="#03225E" />
-        </RadialGradient>
-      </Defs>
-      <Rect width="100%" height="100%" fill="url(#panelGlow)" />
-    </Svg>
-    {children}
-  </View>
-);
+}) => <View style={[styles.panel, style]}>{children}</View>;
 
 export default function PlayerSelectionScreen({
   mode,
@@ -158,7 +144,7 @@ export default function PlayerSelectionScreen({
   const { width, height } = useWindowDimensions();
   const s = Math.min(width, height) / 1080; // scale from shortest edge so landscape stays proportional
 
-  const [players, setPlayers] = useState<2 | 4>(4);
+  const [players, setPlayers] = useState<2 | 3 | 4>(4);
   const [color, setColor] = useState<PlayerColor>('green');
 
   const titleStyle = {
@@ -217,8 +203,8 @@ export default function PlayerSelectionScreen({
             source={LUDO_IMAGE}
             resizeMode="contain"
             style={{
-              width: 460 * s,
-              height: 460 * s,
+              width: 760 * s,
+              height: 560 * s,
               alignSelf: 'center',
               marginBottom: 30 * s,
             }}
@@ -321,64 +307,90 @@ export default function PlayerSelectionScreen({
             </View>
           </Panel>
 
-          {/* ===== SELECT PLAYERS ===== */}
+          {/* ===== SELECT PLAYER ===== */}
           <Panel
             style={{
               marginHorizontal: 74 * s,
               marginTop: 14 * s,
               borderWidth: 4 * s,
               paddingTop: 22 * s,
-              paddingBottom: 46 * s,
+              paddingBottom: 34 * s,
             }}
           >
-            <Text style={titleStyle}>SELECT PLAYERS</Text>
+            <Text style={titleStyle}>SELECT PLAYER</Text>
 
-            <View style={{ alignItems: 'center', marginTop: 20 * s }}>
-              {([2, 4] as const).map((count, i) => {
+            <View
+              style={[
+                styles.playerRow,
+                {
+                  marginTop: 22 * s,
+                  paddingHorizontal: 28 * s,
+                },
+              ]}
+            >
+              {([2, 3, 4] as const).map(count => {
                 const selected = players === count;
                 return (
                   <TouchableOpacity
                     key={count}
                     activeOpacity={0.8}
                     onPress={() => setPlayers(count)}
-                    style={[
-                      styles.radioRow,
-                      { marginTop: i === 0 ? 0 : 36 * s, width: 520 * s },
-                    ]}
+                    style={styles.playerOption}
                     accessibilityRole="button"
                     accessibilityLabel={`${count} players`}
                     accessibilityState={{ selected }}
                   >
                     <View
-                      style={{
-                        width: 104 * s,
-                        height: 104 * s,
-                        borderRadius: 52 * s,
-                        borderWidth: 7 * s,
-                        borderColor: GOLD,
-                        backgroundColor: '#052F78',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        elevation: 6,
-                      }}
+                      style={
+                        selected
+                          ? {
+                              shadowColor: GOLD,
+                              shadowOpacity: 0.9,
+                              shadowRadius: 12,
+                              shadowOffset: { width: 0, height: 0 },
+                            }
+                          : { opacity: 0.85 }
+                      }
                     >
-                      {selected && <Tick size={70 * s} color={GOLD} />}
+                      <Image
+                        source={PLAYER_ICONS[count]}
+                        resizeMode="contain"
+                        style={{
+                          width: 125 * s,
+                          height: 94 * s,
+                        }}
+                      />
                     </View>
                     <Text
                       style={{
-                        flex: 1,
-                        marginLeft: 36 * s,
-                        color: '#FFFFFF',
+                        color: selected ? GOLD : '#FFFFFF',
                         fontFamily: FONTS.display,
-                        fontSize: 72 * s,
+                        fontSize: 56 * s,
                         fontWeight: '900',
+                        marginTop: 6 * s,
                         textShadowColor: '#021743',
                         textShadowOffset: { width: 0, height: 3 * s },
                         textShadowRadius: 4 * s,
                       }}
                     >
-                      {count} PLAYERS
+                      {count}
                     </Text>
+                    <View
+                      style={{
+                        width: 64 * s,
+                        height: 64 * s,
+                        borderRadius: 32 * s,
+                        borderWidth: 5 * s,
+                        borderColor: selected ? GOLD : '#93B4E8',
+                        backgroundColor: selected ? '#052F78' : 'transparent',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        marginTop: 8 * s,
+                        elevation: selected ? 6 : 0,
+                      }}
+                    >
+                      {selected && <Tick size={42 * s} color={GOLD} />}
+                    </View>
                   </TouchableOpacity>
                 );
               })}
@@ -483,11 +495,6 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     borderWidth: 4,
     overflow: 'hidden',
-    shadowColor: GOLD,
-    shadowOpacity: 0.7,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 0 },
-    elevation: 5,
   },
   row: {
     flexDirection: 'row',
@@ -496,8 +503,15 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
   },
-  radioRow: {
+  playerRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-evenly',
+  },
+  playerOption: {
+    flex: 1,
+    flexDirection: 'column',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

@@ -22,7 +22,7 @@ import {
   PColor,
   SAFE_IDX,
 } from '../game/gameLogic';
-import { GOLD, THEME } from '../game/ludoTheme';
+import { THEME } from '../game/ludoTheme';
 
 const laneColorAt: Record<string, PColor> = {};
 (Object.keys(LANE) as PColor[]).forEach(c =>

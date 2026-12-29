@@ -89,7 +89,7 @@ describe('Startup SplashScreen', () => {
     expect(bgImg.props.resizeMode).toBe('cover');
     expect(bgImg.props.source).toBe(require('../src/assets/background.png'));
     expect(uiImg.props.resizeMode).toBe('contain');
-    expect(uiImg.props.source).toBe(require('../src/assets/ludoUI.png'));
+    expect(uiImg.props.source).toBe(require('../src/assets/Ludo Dice Logo.png'));
     expect(
       renderer.root.findByProps({ testID: 'splash-radiant-light' }),
     ).toBeTruthy();
@@ -161,14 +161,27 @@ describe('Startup SplashScreen', () => {
       renderer = ReactTestRenderer.create(<App />);
     });
 
+    const LoadingScreen = require('../src/screens/LoadingScreen').default;
+    const { LOADING_MAX_WAIT_MS } = require('../src/screens/LoadingScreen');
+
     expect(renderer.root.findByType(SplashScreen)).toBeTruthy();
-    expect(renderer.root.findByType(HomeScreen)).toBeTruthy();
+    expect(renderer.root.findAllByType(LoadingScreen)).toHaveLength(0);
+    expect(renderer.root.findAllByType(HomeScreen)).toHaveLength(0);
 
     await ReactTestRenderer.act(async () => {
       jest.advanceTimersByTime(SPLASH_DURATION_MS + 500);
     });
 
+    // After SplashScreen, LoadingScreen appears and HomeScreen is still not mounted
     expect(renderer.root.findAllByType(SplashScreen)).toHaveLength(0);
+    expect(renderer.root.findByType(LoadingScreen)).toBeTruthy();
+    expect(renderer.root.findAllByType(HomeScreen)).toHaveLength(0);
+
+    await ReactTestRenderer.act(async () => {
+      jest.advanceTimersByTime(LOADING_MAX_WAIT_MS + 500);
+    });
+
+    expect(renderer.root.findAllByType(LoadingScreen)).toHaveLength(0);
     expect(renderer.root.findByType(HomeScreen)).toBeTruthy();
 
     await ReactTestRenderer.act(async () => {
@@ -177,9 +190,61 @@ describe('Startup SplashScreen', () => {
     });
 
     expect(renderer.root.findAllByType(SplashScreen)).toHaveLength(0);
+    expect(renderer.root.findAllByType(LoadingScreen)).toHaveLength(0);
 
     await ReactTestRenderer.act(async () => {
       renderer.unmount();
     });
   }, 30000);
+
+  test('LoadingScreen renders background, logo, 4 ordered tokens, progress bar, and cleans up on unmount', async () => {
+    const LoadingScreen = require('../src/screens/LoadingScreen').default;
+    const { LOADING_MIN_MS } = require('../src/screens/LoadingScreen');
+
+    const onFinish = jest.fn();
+    let renderer!: ReactTestRenderer.ReactTestRenderer;
+
+    await ReactTestRenderer.act(async () => {
+      renderer = ReactTestRenderer.create(
+        <LoadingScreen isReady={true} onFinish={onFinish} />,
+      );
+    });
+
+    expect(
+      renderer.root.findByProps({ testID: 'loading-bg-image' }).props.source,
+    ).toBe(require('../src/assets/background.png'));
+    expect(
+      renderer.root.findByProps({ testID: 'loading-logo-image' }).props.source,
+    ).toBe(require('../src/assets/Ludo Dice loading screen.png'));
+
+    const tokenRow = renderer.root.findByProps({ testID: 'loading-token-row' });
+    const orderedTokenIds = tokenRow
+      .findAll(
+        n =>
+          typeof n.props?.testID === 'string' &&
+          n.props.testID.startsWith('loading-token-') &&
+          n.props.testID !== 'loading-token-row',
+      )
+      .filter((n, idx, arr) => arr.findIndex(x => x.props.testID === n.props.testID) === idx)
+      .map(n => n.props.testID);
+    expect(orderedTokenIds).toEqual([
+      'loading-token-red',
+      'loading-token-blue',
+      'loading-token-green',
+      'loading-token-yellow',
+    ]);
+    expect(renderer.root.findByProps({ testID: 'loading-progress-track' })).toBeTruthy();
+    expect(renderer.root.findByProps({ testID: 'loading-progress-fill' })).toBeTruthy();
+
+    expect(onFinish).not.toHaveBeenCalled();
+
+    await ReactTestRenderer.act(async () => {
+      jest.advanceTimersByTime(LOADING_MIN_MS + 400);
+    });
+    expect(onFinish).toHaveBeenCalledTimes(1);
+
+    await ReactTestRenderer.act(async () => {
+      renderer.unmount();
+    });
+  });
 });

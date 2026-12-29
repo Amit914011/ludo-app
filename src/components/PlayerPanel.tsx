@@ -3,7 +3,8 @@ import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { PColor } from '../game/gameLogic';
 import { GOLD, THEME } from '../game/ludoTheme';
 import { FONTS } from '../theme/typography';
-import Dice3D, { DICE_BORDER, DICE_SVG, DICE_TILE } from './Dice';
+import { DICE_BORDER, DICE_TILE } from './Dice';
+import OfflineDice from './OfflineDice';
 import PlayerAvatar from './PlayerAvatar';
 import { TokenPin } from './Token';
 
@@ -107,8 +108,12 @@ const PlayerPanel = React.memo(function PlayerPanel({
           },
         ]}
       >
-        <View pointerEvents="none" style={styles.diceSvgWrap}>
-          <Dice3D value={diceValue} rolling={diceRolling} size={DICE_SVG} />
+        <View pointerEvents="none" style={styles.dicePngWrap}>
+          <OfflineDice
+            value={diceValue}
+            rolling={diceRolling}
+            size={DICE_TILE - DICE_BORDER * 2 - 4}
+          />
         </View>
       </Animated.View>
     </Pressable>
@@ -165,12 +170,10 @@ const styles = StyleSheet.create({
     marginHorizontal: 6,
     overflow: 'visible',
   },
-  diceSvgWrap: {
-    position: 'absolute',
-    width: DICE_SVG,
-    height: DICE_SVG,
-    left: (DICE_TILE - DICE_BORDER * 2 - DICE_SVG) / 2,
-    top: (DICE_TILE - DICE_BORDER * 2 - DICE_SVG) / 2,
+  dicePngWrap: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   arrow: { color: '#FF9A1F', fontSize: 22, width: 24, textAlign: 'center' },
   finishedBadgeBox: {

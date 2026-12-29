@@ -26,6 +26,9 @@ import RewardsHubScreen, { type RewardsTab } from './RewardsHubScreen';
 import SettingsScreen from './SettingsScreen';
 import ShopScreen from './ShopScreen';
 import WalletHistoryScreen from './WalletHistoryScreen';
+import InventoryScreen from './InventoryScreen';
+import EventsScreen from './EventsScreen';
+import SocialScreen from './SocialScreen';
 import { realtimeClient, type MatchStartEvent } from '../services/realtimeClient';
 import { fetchFriends } from '../services/socialApi';
 import { fetchLiveStats } from '../services/walletApi';
@@ -35,16 +38,14 @@ import ExitConfirmationModal from '../components/ExitConfirmationModal';
 import GameStartIntro from '../components/GameStartIntro';
 import LoginRequiredModal from '../components/LoginRequiredModal';
 import OnlineErrorBoundary from '../components/OnlineErrorBoundary';
-import AccountActions from '../components/home/AccountActions';
 import GameModeCard from '../components/home/GameModeCard';
-import HomeActions from '../components/home/HomeActions';
+import HomeBottomNavigation, { type HomeNavTab } from '../components/home/HomeBottomNavigation';
+import HomeChatroomButton from '../components/home/HomeChatroomButton';
 import HomeHeader from '../components/home/HomeHeader';
-import HomeLogo from '../components/home/HomeLogo';
 import HomeRewards from '../components/home/HomeRewards';
-import PlayerStats, {
+import {
   showPlayerStatsAlert,
 } from '../components/home/PlayerStats';
-import WalletBar from '../components/home/WalletBar';
 import {
   DESIGN_H,
   DESIGN_W,
@@ -54,7 +55,6 @@ import {
   type HomePlayerColor as PlayerColor,
   type HomeScreenName as ScreenName,
   type HomeScreenUser,
-  makeGoldFrame,
 } from '../components/home/homeLayout';
 import { PressableBounce } from '../components/HomeAnimations';
 import PlayerAvatar from '../components/PlayerAvatar';
@@ -65,12 +65,13 @@ import {
   FriendsIcon,
 } from '../components/LudoArt';
 
-const BACKGROUND = require('../assets/background.png');
+const BACKGROUND = require('../assets/home/home_screen_bg_1080x2400.png');
 const LUDO_UI = require('../assets/ludoUI.png');
-const COMPUTER_IMG = require('../assets/Computer.png');
+const COMPUTER_IMG = require('../assets/home/Computer.png');
 const LOCAL_IMG = require('../assets/Local Multiplayer.png');
-const ONLINE_IMG = require('../assets/Online Multiplayer.png');
-const FRIENDS_IMG = require('../assets/Play with friends.png');
+const ONLINE_IMG = require('../assets/home/Online Multiplayer.png');
+const FRIENDS_IMG = require('../assets/home/play with friend.png');
+const PRIVATE_ROOM_IMG = require('../assets/home/private romm.png');
 
 export type HomePendingTarget = 'onlineQuickMatch' | 'onlinePrivateRoom';
 
@@ -103,8 +104,10 @@ export default function HomeScreen({
   const safeTop = Math.max(insets.top, 8);
   const safeBottom = Math.max(insets.bottom, 6);
   const availW = Math.max(1, width);
-  const availH = Math.max(1, height - safeTop - safeBottom);
-  const isLandscape = availW > availH;
+  const rawAvailH = Math.max(1, height - safeTop - safeBottom);
+  const isLandscape = availW > rawAvailH;
+  const navReserve = isLandscape ? 0 : 66;
+  const availH = Math.max(1, rawAvailH - navReserve);
   const s = Math.min(availW / DESIGN_W, availH / DESIGN_H);
   const sy = availH / DESIGN_H;
   const stageW = DESIGN_W * s;
@@ -122,7 +125,10 @@ export default function HomeScreen({
     | 'leaderboard'
     | 'profileHistory'
     | 'friends'
-    | 'settings';
+    | 'settings'
+    | 'inventory'
+    | 'events'
+    | 'social';
   const [currentScreen, setCurrentScreen] = useState<HomeSubScreen>('home');
   const screenHistoryRef = useRef<HomeSubScreen[]>([]);
 
@@ -143,7 +149,7 @@ export default function HomeScreen({
   const [activeOnlineMatch, setActiveOnlineMatch] =
     useState<MatchStartEvent | null>(null);
   const [exitedMatchIds, setExitedMatchIds] = useState<string[]>([]);
-  const [selectedPlayers, setSelectedPlayers] = useState<2 | 4>(4);
+  const [selectedPlayers, setSelectedPlayers] = useState<2 | 3 | 4>(4);
   const [selectedColor, setSelectedColor] = useState<PlayerColor>('green');
   const [showGameStartIntro, setShowGameStartIntro] = useState(false);
   const lastIntroMatchIdRef = useRef<string | null>(null);
@@ -298,7 +304,6 @@ export default function HomeScreen({
   const coins = user?.wallet?.coins ?? 0;
   const gems = user?.wallet?.gems ?? 0;
   const level = user?.level ?? 1;
-  const experience = user?.experience ?? 0;
   const rating = user?.competitive?.rating ?? 1000;
 
   // Android back button
@@ -339,7 +344,10 @@ export default function HomeScreen({
         currentScreen === 'leaderboard' ||
         currentScreen === 'profileHistory' ||
         currentScreen === 'friends' ||
-        currentScreen === 'settings'
+        currentScreen === 'settings' ||
+        currentScreen === 'inventory' ||
+        currentScreen === 'events' ||
+        currentScreen === 'social'
       ) {
         return false;
       }
@@ -376,10 +384,6 @@ export default function HomeScreen({
     const target = loginPromptState.target;
     setLoginPromptState({ visible: false });
     onRequireAuth?.(target);
-  };
-
-  const openModeNotice = (notice: 'onlineOnly' | 'offlineOnly') => {
-    setModeNotice(prev => (prev === null ? notice : prev));
   };
 
   const selectMode = (mode: GameMode) => {
@@ -450,11 +454,56 @@ export default function HomeScreen({
     }
   };
 
+  const handleBottomNavSelect = useCallback((tab: HomeNavTab) => {
+    const target: HomeSubScreen = tab === 'play' ? 'home' : tab;
+    screenHistoryRef.current = [];
+    setCurrentScreen(target);
+  }, []);
+
+  // Inventory screen
+  if (currentScreen === 'inventory') {
+    return (
+      <InventoryScreen
+        onBack={() => setCurrentScreen('home')}
+        onSelectTab={handleBottomNavSelect}
+      />
+    );
+  }
+
+  // Events screen
+  if (currentScreen === 'events') {
+    return (
+      <EventsScreen
+        onBack={() => setCurrentScreen('home')}
+        onSelectTab={handleBottomNavSelect}
+      />
+    );
+  }
+
+  // Social screen
+  if (currentScreen === 'social') {
+    return (
+      <SocialScreen
+        isAuthenticated={Boolean(isAuthenticated)}
+        friendsCount={onlineFriendsCount}
+        onBack={() => setCurrentScreen('home')}
+        onOpenFriends={() => {
+          if (!isAuthenticated) {
+            openLoginPrompt();
+            return;
+          }
+          setCurrentScreen('friends');
+        }}
+        onSelectTab={handleBottomNavSelect}
+      />
+    );
+  }
+
   // Settings screen (online & logged in)
   if (!isOfflineMode && currentScreen === 'settings' && accessToken) {
     return (
       <>
-        <StatusBar hidden />
+        <StatusBar hidden={false} barStyle="light-content" />
 
         <SettingsScreen
           accessToken={accessToken}
@@ -471,7 +520,7 @@ export default function HomeScreen({
   if (!isOfflineMode && currentScreen === 'friends' && accessToken) {
     return (
       <>
-        <StatusBar hidden />
+        <StatusBar hidden={false} barStyle="light-content" />
 
         <FriendsScreen
           accessToken={accessToken}
@@ -485,7 +534,7 @@ export default function HomeScreen({
   if (!isOfflineMode && currentScreen === 'leaderboard' && accessToken) {
     return (
       <>
-        <StatusBar hidden />
+        <StatusBar hidden={false} barStyle="light-content" />
 
         <LeaderboardScreen
           accessToken={accessToken}
@@ -499,7 +548,7 @@ export default function HomeScreen({
   if (!isOfflineMode && currentScreen === 'profileHistory' && accessToken) {
     return (
       <>
-        <StatusBar hidden />
+        <StatusBar hidden={false} barStyle="light-content" />
 
         <ProfileHistoryScreen
           accessToken={accessToken}
@@ -514,7 +563,7 @@ export default function HomeScreen({
   if (!isOfflineMode && currentScreen === 'shop' && accessToken) {
     return (
       <>
-        <StatusBar hidden />
+        <StatusBar hidden={false} barStyle="light-content" />
 
         <ShopScreen
           accessToken={accessToken}
@@ -717,45 +766,19 @@ export default function HomeScreen({
   }
 
   /* Design units -> screen dimensions */
-  const goldFrame = makeGoldFrame(s, sy);
-
   return (
     <View style={{ flex: 1, backgroundColor: '#061638', overflow: 'hidden' }}>
-      <StatusBar hidden barStyle="light-content" />
+      <StatusBar hidden={currentScreen === 'home'} barStyle="light-content" />
 
       {/* Background */}
       {!bgFailed && (
-        <View
-          pointerEvents="none"
-          style={[
-            StyleSheet.absoluteFill,
-            {
-              overflow: 'hidden',
-              alignItems: 'center',
-              justifyContent: 'center',
-            },
-          ]}
-        >
-          <Image
-            source={BACKGROUND}
-            resizeMode="cover"
-            style={{
-              width: Math.max(width, height * (756 / 1344)),
-              height: Math.max(height, width * (1344 / 756)),
-            }}
-            onError={() => setBgFailed(true)}
-          />
-        </View>
+        <Image
+          source={BACKGROUND}
+          resizeMode="cover"
+          style={[StyleSheet.absoluteFill, { width: '100%', height: '100%' }]}
+          onError={() => setBgFailed(true)}
+        />
       )}
-
-      {/* Background tint */}
-      <View
-        pointerEvents="none"
-        style={[
-          StyleSheet.absoluteFill,
-          { backgroundColor: 'rgba(7, 9, 10, 0.27)' },
-        ]}
-      />
 
       {/* All UI content */}
       {isLandscape ? (
@@ -1056,7 +1079,11 @@ export default function HomeScreen({
           playerName={playerName}
           avatarId={user?.avatar || 'default'}
           profileImageUrl={user?.profileImageUrl || null}
+          level={level}
           rating={rating}
+          coins={coins}
+          gems={gems}
+          isOnline={!isOfflineMode && Boolean(isAuthenticated)}
           onPressProfile={() => {
             if (!isOfflineMode && accessToken) {
               setCurrentScreen('profileHistory');
@@ -1064,128 +1091,12 @@ export default function HomeScreen({
             }
             showPlayerStats();
           }}
-        />
-
-        <WalletBar
-          s={s}
-          sy={sy}
-          coins={coins}
-          gems={gems}
           onPressStore={() => {
             if (!isAuthenticated) {
               openLoginPrompt();
               return;
             }
             setCurrentScreen('shop');
-          }}
-        />
-
-        <HomeLogo s={s} sy={sy} />
-
-        {/* Side buttons */}
-        <PressableBounce
-          activeOpacity={0.85}
-          onPress={() => setShowExitModal(true)}
-          style={goldFrame(14, 244, 78, 68, 20)}
-        >
-          <ExitIcon size={44 * s} />
-        </PressableBounce>
-
-        <TouchableOpacity
-          activeOpacity={0.85}
-          onPress={() => {
-            if (!isAuthenticated) {
-              openLoginPrompt();
-              return;
-            }
-            setCurrentScreen('friends');
-          }}
-          style={goldFrame(618, 240, 92, 76, 22)}
-        >
-          <FriendsIcon size={56 * s} />
-        </TouchableOpacity>
-
-        <PlayerStats
-          s={s}
-          sy={sy}
-          level={level}
-          experience={experience}
-          onPressStats={() => {
-            if (!isOfflineMode && accessToken) {
-              setCurrentScreen('profileHistory');
-              return;
-            }
-            showPlayerStats();
-          }}
-        />
-
-        {/* Game mode cards (all 4 modes directly accessible) */}
-        <GameModeCard
-          x={116}
-          y={558}
-          s={s}
-          sy={sy}
-          title="COMPUTER"
-          subtitle="Play vs AI"
-          alertX={319}
-          onPress={() => selectMode('computer')}
-          image={COMPUTER_IMG}
-        />
-
-        <GameModeCard
-          x={379}
-          y={558}
-          s={s}
-          sy={sy}
-          title={'LOCAL\nMULTIPLAYER'}
-          subtitle="Pass & Play"
-          alertX={367}
-          onPress={() => selectMode('local')}
-          image={LOCAL_IMG}
-        />
-
-        <GameModeCard
-          x={116}
-          y={764}
-          s={s}
-          sy={sy}
-          title={'ONLINE\nMULTIPLAYER'}
-          subtitle={
-            onlinePlayers !== null
-              ? `${formatNumber(onlinePlayers)} Online`
-              : 'Quick Match'
-          }
-          showDot={onlinePlayers !== null}
-          onPress={handleOnlineMultiplayerPress}
-          image={ONLINE_IMG}
-        />
-
-        <GameModeCard
-          x={379}
-          y={764}
-          s={s}
-          sy={sy}
-          title={'PLAY WITH\nFRIENDS'}
-          subtitle={
-            isAuthenticated && onlineFriendsCount !== null
-              ? `${formatNumber(onlineFriendsCount)} Friends Online`
-              : 'Private Rooms'
-          }
-          showDot={isAuthenticated && onlineFriendsCount !== null}
-          onPress={handlePlayWithFriendsPress}
-          image={FRIENDS_IMG}
-        />
-
-        {/* Bottom buttons */}
-        <HomeActions
-          s={s}
-          sy={sy}
-          onPressLeaderboard={() => {
-            if (!isAuthenticated) {
-              openLoginPrompt();
-              return;
-            }
-            setCurrentScreen('leaderboard');
           }}
           onPressSettings={() => {
             if (!isAuthenticated) {
@@ -1194,14 +1105,94 @@ export default function HomeScreen({
             }
             setCurrentScreen('settings');
           }}
-          onPressRules={() =>
-            soon(
-              'Game Rules',
-              'Roll a six to release a token. Move around the board and bring your tokens home to win.',
-            )
-          }
+          onPressLeaderboard={() => {
+            if (!isAuthenticated) {
+              openLoginPrompt();
+              return;
+            }
+            setCurrentScreen('leaderboard');
+          }}
+          onPressPass={() => {
+            if (!isAuthenticated) {
+              openLoginPrompt();
+              return;
+            }
+            setRewardsTab('daily');
+            setCurrentScreen('rewardsHub');
+          }}
         />
 
+        {/* 4 Main Game Mode Cards (single horizontal row matching reference) */}
+        <View style={{ marginTop: 140 }}>
+        <GameModeCard
+          x={8}
+          y={556}
+          width={172}
+          height={190}
+          s={s}
+          sy={sy}
+          title="COMPUTER"
+          onPress={() => selectMode('computer')}
+          image={COMPUTER_IMG}
+        />
+
+        <GameModeCard
+          x={185}
+          y={556}
+          width={172}
+          height={190}
+          s={s}
+          sy={sy}
+          title={'ONLINE\nMULTIPLAYER'}
+          onPress={handleOnlineMultiplayerPress}
+          image={ONLINE_IMG}
+        />
+
+        <GameModeCard
+          x={362}
+          y={556}
+          width={172}
+          height={190}
+          s={s}
+          sy={sy}
+          title={'PLAY WITH\nFRIENDS'}
+          onPress={() => selectMode('local')}
+          image={FRIENDS_IMG}
+        />
+
+        <GameModeCard
+          x={539}
+          y={556}
+          width={172}
+          height={190}
+          s={s}
+          sy={sy}
+          variant="purple"
+          badgeCount={
+            isAuthenticated && onlineFriendsCount !== null && onlineFriendsCount > 0
+              ? onlineFriendsCount
+              : undefined
+          }
+          title={'Private\nRoom'}
+          onPress={handlePlayWithFriendsPress}
+          image={PRIVATE_ROOM_IMG}
+        />
+        </View>
+
+        {/* Prominent Purple & Gold Chatroom Button */}
+        <HomeChatroomButton
+          s={s}
+          sy={sy}
+          onPress={() => {
+            if (!isAuthenticated) {
+              openLoginPrompt();
+              return;
+            }
+            setCurrentScreen('friends');
+          }}
+        />
+
+        {/* Bottom Rewards & More Games */}
         <HomeRewards
           s={s}
           sy={sy}
@@ -1213,31 +1204,25 @@ export default function HomeScreen({
             setRewardsTab('daily');
             setCurrentScreen('rewardsHub');
           }}
-          onPressSpinWheel={() => {
+          onPressDailyReward={() => {
             if (!isAuthenticated) {
               openLoginPrompt();
               return;
             }
-            setRewardsTab('spin');
+            setRewardsTab('daily');
             setCurrentScreen('rewardsHub');
           }}
-        />
-
-        {/* Logout / Login button */}
-        <AccountActions
-          s={s}
-          sy={sy}
-          isAuthenticated={isAuthenticated}
-          isLoggingOut={isLoggingOut}
-          onPressAuthAction={
-            isAuthenticated
-              ? askLogout
-              : () => {
-                  onRequireAuth?.();
-                }
-          }
+          onPressMoreGames={() => selectMode('local')}
         />
       </View>
+      )}
+
+      {!isLandscape && (
+        <HomeBottomNavigation
+          activeTab="play"
+          safeBottom={safeBottom}
+          onSelectTab={handleBottomNavSelect}
+        />
       )}
 
       {/* Mode restriction popup */}
